@@ -1,129 +1,157 @@
 "use client";
-import { Suspense } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { usePapers } from "../../lib/usePapers";
 import { usePdfUrl } from "../../lib/pdfStore";
+import { extractFigures } from "../../lib/pdfFigure";
+import { getQImage, saveQImage } from "../../lib/useQImage";
 import { useHindi } from "../../lib/useHindi";
-import { STATUS, toRows, qHref } from "../../lib/analysis";
+import { toRows, qHref } from "../../lib/analysis";
+import { Shell, Card, Skeleton } from "../../components/ui";
+import QuestionCard from "../../components/QuestionCard";
 
 function View() {
   const sp = useSearchParams();
   const { list, ready } = usePapers();
-  const paper = list.find((p) => p.id === sp.get("paper"));
-  if (!ready) return <p className="p-8 text-sm text-slate-500">Load ho raha hai...</p>;
+  const isAll = sp.get("paper") === "all";
+  const paper = isAll ? { id: "all", title: `All papers (${list.length})` } : list.find((p) => p.id === sp.get("paper"));
+  if (!ready) return <Skeleton />;
   if (!paper) {
     return (
-      <div className="p-8 text-sm">
-        Ye paper nahi mila. <Link href="/" className="text-indigo-700 underline">Analysis par wapas jao</Link>
-      </div>
+      <Card className="p-6 text-sm">
+        <p>This paper was not found in this browser. It may have been deleted, or the link was opened in a different browser.</p>
+        <Link href="/" className="mt-3 inline-block font-medium text-teal-700 hover:underline">← Back to all papers</Link>
+      </Card>
     );
   }
-  return <List paper={paper} section={sp.get("section")} topic={sp.get("topic")} st={sp.get("st")} />;
+  return <List paper={paper} rows={isAll ? list.flatMap(toRows) : toRows(paper)} section={sp.get("section")} topic={sp.get("topic")} st={sp.get("st")} mode0={sp.get("mode")} />;
 }
 
-function List({ paper, section, topic, st }) {
+function List({ paper, rows, section, topic, st, mode0 }) {
   const pid = paper.id;
   const pdfUrl = usePdfUrl(paper);
-  const rows = toRows(paper);
+  const [practice, setPractice] = useState(mode0 === "practice");
+  const [q, setQ] = useState("");
+  const [limit, setLimit] = useState(30);
+  const mode = practice ? "practice" : "";
+  const searchRef = useRef(null);
+  useEffect(() => {
+    const f = (e) => {
+      if (e.key === "/" && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName)) { e.preventDefault(); searchRef.current?.focus(); }
+    };
+    window.addEventListener("keydown", f);
+    return () => window.removeEventListener("keydown", f);
+  }, []);
+
   const base = rows.filter((r) => (!section || r.section === section) && (!topic || r.topic === topic));
-  const shown = base.filter((r) => !st || r.st === st);
+  const match = (r, k) => (k === "review" ? r.st !== "correct" : r.st === k);
+  const [figOnly, setFigOnly] = useState(false);
+  const [bulk, setBulk] = useState(null); // { done, total, failed } while running
+  const runBulk = async () => {
+    const todo = base.filter((r) => r.needsPdf && r.page && !getQImage(`${r.pid}|${r.section}|${r.no}`));
+    // one AI call per PDF page (not per question)
+    const pages = [...new Set(todo.map((r) => r.page))];
+    let done = 0, failed = 0;
+    setBulk({ done, total: todo.length, failed });
+    for (const pg of pages) {
+      const rows = todo.filter((r) => r.page === pg);
+      try {
+        const imgs = await extractFigures(pdfUrl, pg, rows);
+        rows.forEach((r, i) => {
+          if (imgs[i]) { try { saveQImage(`${r.pid}|${r.section}|${r.no}`, imgs[i]); } catch { failed++; } } else failed++;
+        });
+      } catch (e) {
+        if (e.quota) { setBulk({ done: todo.length, total: todo.length, failed: todo.length - done + failed, quota: e.message }); return; }
+        failed += rows.length;
+      }
+      done += rows.length;
+      setBulk({ done, total: todo.length, failed });
+    }
+  };
+  const figCount = base.filter((r) => r.needsPdf).length;
+  const byStatus = base.filter((r) => (!st || match(r, st)) && (!figOnly || r.needsPdf));
+  const needle = q.trim().toLowerCase();
+  const found = needle ? byStatus.filter((r) => `${r.text} ${(r.options || []).join(" ")} ${r.topic}`.toLowerCase().includes(needle)) : byStatus;
+  const shown = found.slice(0, limit);
   const { lang, setLang, view, busy, error } = useHindi(pid, shown);
-  const link = (extra) => qHref(pid, { ...(section && { section }), ...(topic && { topic }), ...extra });
-  const hasEnglish = shown.some((r) => r.section === "English");
+
+  const chips = [["", "All"], ["review", "To review"], ["wrong", "Wrong"], ["skipped", "Skipped"], ["correct", "Correct"]];
+  const title = [section, topic].filter(Boolean).join(" › ") || "All questions";
 
   return (
-    <main className="mx-auto max-w-3xl px-4 py-8">
-      <Link href="/" className="text-sm text-indigo-700 underline">← Analysis par wapas</Link>
-      <h1 className="mt-3 text-2xl font-bold">{[section, topic].filter(Boolean).join(" › ") || "Saare questions"}</h1>
-      <p className="mt-1 text-sm text-slate-600">{paper.title}</p>
+    <>
+      <Link href={pid === "all" ? "/overall" : `/paper?id=${pid}`} className="text-sm font-medium text-teal-700 hover:underline">← Back to analysis</Link>
+      <h1 className="mt-2 font-serif text-3xl font-semibold tracking-tight">{title}</h1>
+      <p className="text-sm text-stone-500">{paper.title} · {found.length} question{found.length === 1 ? "" : "s"}</p>
 
-      <div className="mt-3 flex flex-wrap items-center gap-3">
-        {pdfUrl && shown[0]?.page && (
-          <a href={`${pdfUrl}#page=${shown[0].page}`} target="_blank" rel="noreferrer"
-            className="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700">
-            PDF me kholo (page {shown[0].page})
-          </a>
-        )}
-        <div className="inline-flex overflow-hidden rounded-md border border-slate-300 text-sm">
-          {[["en", "English"], ["hi", "हिन्दी"]].map(([k, label]) => (
-            <button key={k} onClick={() => setLang(k)}
-              className={`px-3 py-1.5 ${lang === k ? "bg-slate-800 text-white" : "bg-white hover:bg-slate-100"}`}>{label}</button>
+      <Card className="sticky top-14 z-10 mt-5 flex flex-wrap items-center gap-3 p-3 shadow-sm">
+        <input ref={searchRef} value={q} onChange={(e) => { setQ(e.target.value); setLimit(30); }} placeholder="Search questions…  (press / to focus)"
+          className="min-w-[180px] flex-1 rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-sm outline-none focus:border-teal-300 focus:bg-white" />
+        <button onClick={() => setPractice(!practice)} aria-pressed={practice}
+          className={`flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-medium ${practice ? "bg-teal-700 text-white" : "bg-stone-100 text-stone-700 hover:bg-stone-200"}`}>
+          <span className={`h-4 w-7 rounded-full p-0.5 ${practice ? "bg-white/40" : "bg-stone-300"}`}><span className={`block h-3 w-3 rounded-full bg-white transition ${practice ? "transtone-x-3" : ""}`} /></span>
+          Practice mode
+        </button>
+        <div className="inline-flex overflow-hidden rounded-xl border border-stone-200 text-sm">
+          {[["en", "English"], ["hi", "Hindi"]].map(([k, label]) => (
+            <button key={k} onClick={() => setLang(k)} className={`px-3 py-2 ${lang === k ? "bg-stone-900 text-white" : "bg-white hover:bg-stone-50"}`}>{label}</button>
           ))}
         </div>
-        {busy && <span className="text-sm text-indigo-700">Hindi me anuvaad ho raha hai...</span>}
-      </div>
-      {error && <p className="mt-2 text-sm text-rose-700">{error}</p>}
-      {lang === "hi" && hasEnglish && (
-        <p className="mt-2 text-xs text-slate-500">English Comprehension ke questions Hindi me nahi badle jate, wo English me hi dikhenge.</p>
+        {pdfUrl && shown[0]?.page && (
+          <a href={`${pdfUrl}#page=${shown[0].page}`} target="_blank" rel="noreferrer" className="rounded-xl border border-stone-200 px-3 py-2 text-sm font-medium hover:bg-stone-50">Open PDF (p.{shown[0].page})</a>
+        )}
+      </Card>
+      {busy && <p className="mt-2 text-sm text-teal-700">Translating to Hindi…</p>}
+      {error && <p className="mt-2 text-sm text-rose-600">{error}</p>}
+      {lang === "hi" && shown.some((r) => r.section === "English") && (
+        <p className="mt-2 text-xs text-stone-500">English Comprehension questions are not translated, because they test the English language itself.</p>
       )}
+      {practice && <p className="mt-2 text-xs text-stone-500">Practice mode hides the answers. Pick an option to check yourself.</p>}
 
-      <div className="mt-4 flex flex-wrap items-center gap-2">
-        <Link href={link({})} className={`rounded-full px-3 py-1 text-xs font-medium ring-1 ring-inset ring-slate-300 ${!st ? "bg-slate-800 text-white ring-0" : "bg-white"}`}>
-          All ({base.length})
-        </Link>
-        {Object.entries(STATUS).map(([k, v]) => (
-          <Link key={k} href={link({ st: k })}
-            className={`rounded-full px-3 py-1 text-xs font-medium ring-1 ring-inset ring-slate-300 ${st === k ? v.chip + " ring-0" : "bg-white"}`}>
-            {v.label} ({base.filter((r) => r.st === k).length})
-          </Link>
-        ))}
-      </div>
-
-      <div className="mt-5 space-y-3">
-        {shown.map((r) => {
-          const v = view(r);
-          const opts = r.options ? (v.options || r.options) : null;
+      <div className="mt-4 flex flex-wrap gap-2">
+        {chips.map(([k, label]) => {
+          const count = base.filter((r) => !k || match(r, k)).length, on = (st || "") === k;
           return (
-            <article key={r.section + r.no} className={`rounded-lg border border-slate-200 border-l-4 bg-white p-4 ${STATUS[r.st].bar}`}>
-              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                <span className="font-semibold text-slate-800">{r.section} Q.{r.no}</span>
-                <Link href={qHref(pid, { section: r.section, topic: r.topic })} className="rounded bg-slate-100 px-2 py-0.5 hover:bg-slate-200">{r.topic}</Link>
-                {pdfUrl && r.page && (
-                  <a href={`${pdfUrl}#page=${r.page}`} target="_blank" rel="noreferrer" className="text-indigo-700 underline">PDF p.{r.page}</a>
-                )}
-                <span className={`ml-auto rounded-full px-2 py-0.5 font-medium ${STATUS[r.st].chip}`}>{STATUS[r.st].label}</span>
-              </div>
-              <p className="mt-3 whitespace-pre-line text-sm font-medium leading-relaxed">{v.text}</p>
-              {opts ? (
-                <ul className="mt-3 space-y-1 text-sm">
-                  {opts.map((o, i) => {
-                    const n = i + 1, right = n === r.correct, mine = n === r.chosen;
-                    return (
-                      <li key={n} className={`flex gap-2 ${right ? "text-emerald-700" : "text-rose-700"} ${mine ? "font-semibold" : ""}`}>
-                        <span className="w-4 shrink-0">{right ? "✓" : "✗"}</span>
-                        <span>{n}. {o || <i className="text-slate-400">(option image me hai)</i>}</span>
-                        {mine && <span className="ml-auto shrink-0 text-xs text-slate-500">aapka jawab</span>}
-                      </li>
-                    );
-                  })}
-                </ul>
-              ) : (
-                <p className="mt-2 text-sm text-slate-700">
-                  Aapka jawab: <b>{r.chosen ? `Option ${r.chosen}` : "Not answered"}</b>
-                  <span className="mx-2 text-slate-300">|</span>
-                  Sahi jawab: <b className="text-emerald-700">Option {r.correct}: {r.ans}</b>
-                </p>
-              )}
-              {!r.chosen && <p className="mt-2 text-xs text-amber-700">Ye question aapne skip kiya tha.</p>}
-              {r.needsPdf && (
-                <p className="mt-2 text-xs text-slate-500">Is question me figure ya formula image me hai, jo yahan nahi dikhta. Poora dekhne ke liye original PDF kholo.</p>
-              )}
-            </article>
+            <Link key={k} href={qHref(pid, { section, topic, st: k, mode })}
+              className={`rounded-md px-3 py-1.5 text-sm font-medium ${on ? "bg-stone-900 text-white" : "bg-white text-stone-600 ring-1 ring-stone-200 hover:bg-stone-50"}`}>
+              {label} <span className={on ? "text-white/70" : "text-stone-400"}>{count}</span>
+            </Link>
           );
         })}
-        {shown.length === 0 && <p className="text-sm text-slate-500">Is filter me koi question nahi hai.</p>}
       </div>
-    </main>
+
+      {figCount > 0 && (
+        <button onClick={() => { setFigOnly(!figOnly); setLimit(30); }} aria-pressed={figOnly}
+          className={`mt-3 rounded-md px-3 py-1.5 text-sm font-medium ${figOnly ? "bg-amber-500 text-white" : "bg-amber-50 text-amber-800 ring-1 ring-amber-300 hover:bg-amber-100"}`}>
+          🖼 Image / Diagram wale questions <span className={figOnly ? "text-white/80" : "text-amber-600"}>{figCount}</span>
+        </button>
+      )}
+      {figCount > 0 && pdfUrl && (
+        <button onClick={runBulk} disabled={bulk && bulk.done < bulk.total}
+          className="ml-2 mt-3 rounded-md bg-teal-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-teal-800 disabled:opacity-60">
+          {bulk && bulk.done < bulk.total ? `AI figures nikal raha hai… ${bulk.done}/${bulk.total}` : "✨ Sab figures PDF se AI se nikalo"}
+        </button>
+      )}
+      {bulk && bulk.done === bulk.total && (
+        <p className="mt-2 text-sm text-stone-600">{bulk.quota ? `Roka gaya: ${bulk.quota}` : `${bulk.total - bulk.failed} figures add hue${bulk.failed ? `, ${bulk.failed} nahi mile (unhe khud add kar sakte ho)` : ""}.`}</p>
+      )}
+
+      <div className="mt-5 space-y-4">
+        {shown.map((r) => (
+          <QuestionCard key={r.pid + r.section + r.no} r={r} v={view(r)} pdfUrl={pid === "all" ? null : pdfUrl} practice={practice} showPaper={pid === "all"} mode={mode} lang={lang} />
+        ))}
+        {found.length === 0 && <Card className="p-8 text-center text-sm text-stone-500">No questions match these filters.</Card>}
+        {found.length > limit && (
+          <button onClick={() => setLimit(limit + 30)} className="mx-auto block rounded-xl bg-white px-4 py-2 text-sm font-medium ring-1 ring-stone-200 hover:bg-stone-50">
+            Show more ({found.length - limit} left)
+          </button>
+        )}
+      </div>
+    </>
   );
 }
 
 export default function QuestionsPage() {
-  return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 [color-scheme:light]">
-      <Suspense fallback={<p className="p-8 text-sm text-slate-500">Load ho raha hai...</p>}>
-        <View />
-      </Suspense>
-    </div>
-  );
+  return <Shell><Suspense fallback={<Skeleton />}><View /></Suspense></Shell>;
 }

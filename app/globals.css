@@ -24,3 +24,51 @@ body {
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
 }
+
+
+/* Gemini-generated document: visible only in browser print / Save as PDF. */
+.ai-print-document {
+  display: none;
+}
+
+@media print {
+  @page {
+    size: A4;
+    margin: 18mm 16mm;
+  }
+  body * {
+    visibility: hidden !important;
+  }
+  .ai-print-document,
+  .ai-print-document * {
+    visibility: visible !important;
+  }
+  .ai-print-document {
+    display: block !important;
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    color: #111827;
+    background: #fff;
+    font-family: Arial, Helvetica, sans-serif;
+  }
+  .ai-print-document h1 {
+    margin: 0 0 8px;
+    font-size: 22pt;
+    font-weight: 700;
+    line-height: 1.25;
+  }
+  .ai-print-subtitle {
+    margin: 0 0 22px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid #d1d5db;
+    color: #64748b;
+    font-size: 9pt;
+  }
+  .ai-print-content {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-size: 10.5pt;
+    line-height: 1.65;
+  }
+}

@@ -1,172 +1,89 @@
 "use client";
-import { useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
-import { buildPaper } from "../lib/buildPaper";
+import Link from "next/link";
 import { usePapers } from "../lib/usePapers";
-import { usePdfUrl, savePdf, deletePdf } from "../lib/pdfStore";
+import { deletePdf } from "../lib/pdfStore";
+import Uploader from "../components/Uploader";
 import { toRows, tally, qHref } from "../lib/analysis";
+import { Shell, Card, Ring, Bar, Chip, pct, toneFor } from "../components/ui";
 
-export default function Page() {
-  const router = useRouter();
-  const { list, setUploaded, ready } = usePapers();
-  const [pid, setPid] = useState(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+export default function Home() {
+  const { list, update } = usePapers();
 
-  // Pichla dekha hua paper yaad rakho
-  useEffect(() => {
-    if (ready) setPid(localStorage.getItem("activePaper"));
-  }, [ready]);
-  const paper = list.find((p) => p.id === pid) || list[0];
-  const choose = (id) => { setPid(id); try { localStorage.setItem("activePaper", id); } catch {} };
-
-  const pdfUrl = usePdfUrl(paper);
-  const rows = useMemo(() => toRows(paper), [paper]);
-  const all = tally(rows, paper.marks);
-  const attempted = all.c + all.w;
-  const accuracy = attempted ? Math.round((all.c / attempted) * 100) : 0;
-  const go = (extra) => router.push(qHref(paper.id, extra));
-
-  async function onUpload(e) {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
-    setBusy(true); setError("");
-    try {
-      const fd = new FormData();
-      fd.append("file", file);
-      const res = await fetch("/api/analyze", { method: "POST", body: fd });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Analysis fail ho gaya");
-      const p = { ...buildPaper(data.title || file.name.replace(/\.pdf$/i, ""), data.q), id: "up-" + Date.now(), uploaded: true };
-      try { await savePdf(p.id, file); } catch {}
-      setUploaded((u) => [...u, p]); choose(p.id);
-    } catch (err) { setError(err.message); } finally { setBusy(false); }
+  function remove(p) {
+    if (!confirm(`Delete "${p.title}"?`)) return;
+    deletePdf(p.id).catch(() => {});
+    update((u) => u.filter((x) => x.id !== p.id));
   }
-  function removePaper() {
-    deletePdf(paper.id).catch(() => {});
-    setUploaded((u) => u.filter((p) => p.id !== paper.id));
-    choose(list[0].id);
-  }
-
-  const rowProps = (extra) => ({
-    onClick: () => go(extra),
-    onKeyDown: (e) => e.key === "Enter" && go(extra),
-    tabIndex: 0,
-    role: "link",
-    className: "cursor-pointer border-t border-slate-200 hover:bg-indigo-50 focus:bg-indigo-50 focus:outline-none",
-  });
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 [color-scheme:light]">
-      <main className="mx-auto max-w-5xl px-4 py-8">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <h1 className="text-2xl font-bold">{paper.title}: Topic-wise Analysis</h1>
-            <p className="mt-1 text-sm text-slate-600">
-              Marking +{paper.marks.right} / −{paper.marks.wrong}. Kisi bhi section ya topic par click karo, uske questions naye page par khulenge.
-            </p>
-          </div>
-          {list.length > 1 && (
-            <select value={paper.id} onChange={(e) => choose(e.target.value)}
-              className="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm">
-              {list.map((p) => <option key={p.id} value={p.id}>{p.title}</option>)}
-            </select>
-          )}
+    <Shell>
+      <section className="grid items-start gap-10 lg:grid-cols-[1.05fr_1fr] lg:gap-14">
+        <div className="lg:pt-6">
+          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-stone-500">Mock test analysis</p>
+          <h1 className="mt-3 font-serif text-4xl font-semibold leading-[1.1] tracking-tight sm:text-5xl">Know exactly where your marks are going.</h1>
+          <p className="mt-4 max-w-md text-lg text-stone-600">Import a response sheet and get topic-level accuracy, a ranked list of weak areas, and a practice set built from your own mistakes.</p>
+          <ol className="mt-8 divide-y divide-stone-200 border-y border-stone-200 text-sm">
+            {[
+              ["01", "Import", "Drop in the response-sheet PDF from the exam portal."],
+              ["02", "Review", "See accuracy by section and topic, with page links back to the PDF."],
+              ["03", "Improve", "Practise the questions you got wrong or skipped, and keep notes."],
+            ].map(([n, t, d]) => (
+              <li key={n} className="flex gap-4 py-3.5">
+                <span className="font-mono text-stone-400">{n}</span>
+                <p><span className="font-semibold text-stone-900">{t}.</span> <span className="text-stone-600">{d}</span></p>
+              </li>
+            ))}
+          </ol>
         </div>
+        <Uploader onSave={(p) => update((u) => [...u, p])} />
+      </section>
 
-        <div className="mt-6 rounded-lg border border-dashed border-slate-300 bg-white p-4 text-sm">
-          <label className="font-medium">Naya paper upload karo (PDF)</label>
-          <input type="file" accept="application/pdf" disabled={busy} onChange={onUpload} className="mt-2 block w-full text-sm" />
-          {busy && <p className="mt-2 text-indigo-700">Paper padh raha hoon, 1-2 minute lag sakte hain...</p>}
-          {error && <p className="mt-2 text-rose-700">{error}</p>}
-          {paper.uploaded && <button onClick={removePaper} className="mt-2 text-rose-700 underline">Ye paper hatao</button>}
-        </div>
+      <div className="mt-10 flex flex-wrap items-center justify-between gap-3">
+        <h2 className="font-serif text-2xl font-semibold">My papers <span className="text-stone-400">({list.length})</span></h2>
+        <Link href="/overall" className="rounded-lg bg-stone-900 px-4 py-2 text-sm font-semibold text-white hover:bg-stone-700">View overall analysis →</Link>
+      </div>
 
-        <h2 className="mt-8 text-lg font-semibold">Overall</h2>
-        <div className="mt-2 overflow-x-auto rounded-lg border border-slate-200 bg-white">
-          <table className="w-full text-left text-sm">
-            <thead className="bg-slate-50 text-slate-600">
-              <tr><th className="p-3">Section</th><th className="p-3">Correct</th><th className="p-3">Wrong</th><th className="p-3">Skipped</th><th className="p-3">Score</th></tr>
-            </thead>
-            <tbody>
-              {paper.sections.map((s) => {
-                const t = tally(rows.filter((r) => r.section === s.name), paper.marks);
-                return (
-                  <tr key={s.name} {...rowProps({ section: s.name })}>
-                    <td className="p-3 font-medium">{s.name}</td>
-                    <td className="p-3">{t.c}</td><td className="p-3">{t.w}</td><td className="p-3">{t.s}</td>
-                    <td className="p-3 font-semibold">{t.score} / {t.total * paper.marks.right}</td>
-                  </tr>
-                );
-              })}
-              <tr {...rowProps({})} className="cursor-pointer border-t-2 border-slate-300 bg-slate-50 font-bold hover:bg-indigo-50">
-                <td className="p-3">Total</td><td className="p-3">{all.c}</td><td className="p-3">{all.w}</td><td className="p-3">{all.s}</td>
-                <td className="p-3">{all.score} / {all.total * paper.marks.right}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <p className="mt-2 text-sm text-slate-600">
-          Attempt {attempted}/{all.total} tha aur accuracy ~{accuracy}% hai. Skipped questions: {all.s}.
-        </p>
-
-        {paper.sections.map((s, i) => {
-          const sr = rows.filter((r) => r.section === s.name);
-          const topics = [...new Set(sr.map((r) => r.topic))];
+      <div className="mt-4 grid gap-5 md:grid-cols-2">
+        {list.map((p) => {
+          const rows = toRows(p), t = tally(rows, p.marks), max = t.total * p.marks.right;
+          const sc = pct(t.score, max), acc = pct(t.c, t.c + t.w);
+          const review = t.w + t.s;
           return (
-            <section key={s.name} className="mt-10">
-              <h2 className="text-lg font-semibold">{i + 1}. {s.full}</h2>
-              <div className="mt-2 overflow-x-auto rounded-lg border border-slate-200 bg-white">
-                <table className="w-full text-left text-sm">
-                  <thead className="bg-slate-50 text-slate-600">
-                    <tr><th className="p-3">Topic</th><th className="p-3">Q.No</th><th className="p-3">Result</th><th className="p-3">PDF me kholo</th></tr>
-                  </thead>
-                  <tbody>
-                    {topics.map((t) => {
-                      const tr = sr.filter((r) => r.topic === t);
-                      const x = tally(tr, paper.marks);
-                      return (
-                        <tr key={t} {...rowProps({ section: s.name, topic: t })}>
-                          <td className="p-3 font-medium">{t}</td>
-                          <td className="p-3">{tr.map((r) => r.no).join(", ")}</td>
-                          <td className="p-3">
-                            <span className="font-semibold">{x.c}/{x.total}</span>
-                            {x.w > 0 && <span className="ml-2 text-rose-700">{x.w} galat</span>}
-                            {x.s > 0 && <span className="ml-2 text-amber-700">{x.s} skipped</span>}
-                            {x.c === x.total && <span className="ml-2 text-emerald-700">sab sahi</span>}
-                            {x.c === 0 && <span className="ml-2 text-rose-700">0 sahi</span>}
-                          </td>
-                          <td className="p-3" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
-                            {pdfUrl
-                              ? [...new Set(tr.map((r) => r.page).filter(Boolean))].sort((a, b) => a - b).map((pg) => (
-                                  <a key={pg} href={`${pdfUrl}#page=${pg}`} target="_blank" rel="noreferrer" className="mr-2 text-indigo-700 underline">p.{pg}</a>
-                                ))
-                              : <span className="text-slate-400">-</span>}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+            <Card key={p.id} className="p-5">
+              <div className="flex items-start gap-4">
+                <Ring value={sc} tone={toneFor(sc)} size={88} />
+                <div className="min-w-0 flex-1">
+                  <h3 className="font-semibold leading-snug">{p.title}</h3>
+                  <p className="mt-1 font-serif text-3xl font-semibold tracking-tight">{t.score}<span className="text-sm font-medium text-stone-400"> / {max}</span></p>
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    <Chip tone="emerald">{t.c} correct</Chip><Chip tone="rose">{t.w} wrong</Chip><Chip tone="amber">{t.s} skipped</Chip>
+                  </div>
+                </div>
               </div>
-              <div className="mt-3 rounded-lg border border-slate-200 bg-white p-3 text-sm">
-                <p className="font-semibold">Weak points</p>
-                <ul className="mt-1 list-disc space-y-1 pl-5 text-slate-700">
-                  {s.notes.map((n) => <li key={n}>{n}</li>)}
-                </ul>
+              <div className="mt-4 grid grid-cols-2 gap-x-6 gap-y-2 text-xs text-stone-600">
+                {p.sections.map((s) => {
+                  const st = tally(rows.filter((r) => r.section === s.name), p.marks);
+                  const a = pct(st.c, st.total);
+                  return (
+                    <div key={s.name}>
+                      <div className="flex justify-between"><span>{s.name}</span><span className="font-medium">{a}%</span></div>
+                      <Bar value={a} tone={toneFor(a)} className="mt-1 w-full" />
+                    </div>
+                  );
+                })}
               </div>
-            </section>
+              <p className="mt-3 text-xs text-stone-500">Accuracy on attempted questions: <b className="text-stone-700">{acc}%</b></p>
+              <div className="mt-4 flex flex-wrap items-center gap-2 text-sm">
+                <Link href={`/paper?id=${p.id}`} className="rounded-xl bg-stone-900 px-3.5 py-2 font-medium text-white hover:bg-stone-700">Open analysis</Link>
+                {review > 0 && (
+                  <Link href={qHref(p.id, { st: "review", mode: "practice" })} className="rounded-xl bg-teal-50 px-3.5 py-2 font-medium text-teal-800 hover:bg-teal-100">Practice {review} mistakes</Link>
+                )}
+                {p.uploaded && <button onClick={() => remove(p)} className="ml-auto text-stone-400 hover:text-rose-600">Delete</button>}
+              </div>
+            </Card>
           );
         })}
-
-        <section className="mt-10">
-          <h2 className="text-lg font-semibold">Priority Improvement Plan</h2>
-          <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-slate-700">
-            {paper.plan.map((p) => <li key={p}>{p}</li>)}
-          </ol>
-        </section>
-      </main>
-    </div>
+      </div>
+    </Shell>
   );
 }
