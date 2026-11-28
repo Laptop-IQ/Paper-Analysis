@@ -11,7 +11,10 @@ const stepAt = (s) => (s < 4 ? 0 : s < 40 ? 1 : s < 80 ? 2 : 3);
 const fmtSize = (b) => (b > 1048576 ? (b / 1048576).toFixed(1) + " MB" : Math.round(b / 1024) + " KB");
 const mmss = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 
-export default function Uploader({ onSave }) {
+const fpOf = (f) => `${f.name}|${f.size}|${f.lastModified}`;
+const DUP = "Already uploaded. This paper is already in your list.";
+
+export default function Uploader({ onSave, existing = [] }) {
   const router = useRouter();
   const [items, setItems] = useState([]);
   const [drag, setDrag] = useState(false);
@@ -21,28 +24,69 @@ export default function Uploader({ onSave }) {
   const running = useRef(false);
   const batch = useRef(0);
   const addRef = useRef(null);
+  const existingRef = useRef(existing);
+  existingRef.current = existing;
+  const itemsRef = useRef([]);
+  itemsRef.current = items;
   const patch = (id, p) => setItems((l) => l.map((i) => (i.id === id ? { ...i, ...p } : i)));
   const working = items.some((i) => i.status === "working");
 
+  // Auto-retry: transient failures (Gemini busy, network, bad parse) retry on their own until it works.
+  // Only permanent problems stop it: bad request/auth errors, storage full, or the user pressing Cancel.
   async function run(id, file) {
     const ctrl = new AbortController();
     ctrls.current[id] = ctrl;
-    patch(id, { status: "working", start: Date.now(), error: null });
+    const sleep = (ms) =>
+      new Promise((res) => {
+        const t = setTimeout(res, ms);
+        ctrl.signal.addEventListener("abort", () => { clearTimeout(t); res(); }, { once: true });
+      });
+    let attempt = 0;
     try {
-      const fd = new FormData();
-      fd.append("file", file);
-      const res = await fetch("/api/analyze", { method: "POST", body: fd, signal: ctrl.signal });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || "Analysis failed");
-      const p = {
-        ...buildPaper(data.title || file.name.replace(/\.pdf$/i, ""), data.q),
-        id: "up-" + Date.now() + Math.floor(Math.random() * 1000),
-        uploaded: true,
-      };
-      try { await savePdf(p.id, file); } catch {}
-      if (!onSave(p)) throw new Error("Could not save in this browser (storage may be full). Delete old papers and retry.");
-      patch(id, { status: "done", paperId: p.id, count: data.q.length });
-      return p.id;
+      for (;;) {
+        attempt++;
+        patch(id, { status: "working", start: Date.now(), error: null, attempt, waiting: 0 });
+        try {
+          const fd = new FormData();
+          fd.append("file", file);
+          const res = await fetch("/api/analyze", { method: "POST", body: fd, signal: ctrl.signal });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            const err = new Error(data.error || "Analysis failed");
+            err.status = res.status;
+            throw err;
+          }
+          const title = data.title || file.name.replace(/\.pdf$/i, "");
+          // Same paper under a different file name: same title + same question count
+          const dup = existingRef.current.find((x) => x.title === title && x.q?.length === data.q.length);
+          if (dup) {
+            const err = new Error(DUP);
+            err.fatal = true;
+            throw err;
+          }
+          const p = {
+            ...buildPaper(title, data.q),
+            fp: fpOf(file),
+            id: "up-" + Date.now() + Math.floor(Math.random() * 1000),
+            uploaded: true,
+          };
+          try { await savePdf(p.id, file); } catch {}
+          if (!onSave(p)) {
+            const err = new Error("Could not save in this browser (storage may be full). Delete old papers and retry.");
+            err.fatal = true;
+            throw err;
+          }
+          patch(id, { status: "done", paperId: p.id, count: data.q.length });
+          return p.id;
+        } catch (e) {
+          if (ctrl.signal.aborted || e.name === "AbortError") throw e;
+          if (e.fatal || [400, 401, 403, 404].includes(e.status)) throw e;
+          const wait = Math.min(30, attempt * 3); // 3s, 6s, 9s ... max 30s
+          patch(id, { status: "working", start: 0, lastError: e.message, waiting: wait });
+          await sleep(wait * 1000);
+          if (ctrl.signal.aborted) throw new DOMException("Cancelled", "AbortError");
+        }
+      }
     } catch (e) {
       patch(id, { status: "error", error: e.name === "AbortError" ? "Cancelled" : e.message });
     } finally {
@@ -66,11 +110,18 @@ export default function Uploader({ onSave }) {
   function add(fileList) {
     const list = [...(fileList || [])];
     if (!list.length) return;
+    const fresh_fps = new Set();
     const fresh = list.map((file) => {
       let error = null;
-      if (!/\.pdf$/i.test(file.name) && file.type !== "application/pdf") error = "This is not a PDF file.";
+      const fp = fpOf(file);
+      const seen = existingRef.current.some((p) => p.fp === fp) ||
+        itemsRef.current.some((i) => i.fp === fp && i.status !== "error") ||
+        fresh_fps.has(fp);
+      fresh_fps.add(fp);
+      if (seen) error = DUP;
+      else if (!/\.pdf$/i.test(file.name) && file.type !== "application/pdf") error = "This is not a PDF file.";
       else if (file.size > MAX) error = `Too large (${fmtSize(file.size)}). The limit is 14 MB.`;
-      return { id: Math.random().toString(36).slice(2), file, name: file.name, size: file.size, status: error ? "error" : "queued", error };
+      return { id: Math.random().toString(36).slice(2), fp, file, name: file.name, size: file.size, status: error ? "error" : "queued", error };
     });
     setItems((l) => [...l, ...fresh]);
     const ok = fresh.filter((f) => f.status === "queued");
@@ -166,7 +217,7 @@ export default function Uploader({ onSave }) {
               const el = i.start ? Math.floor((Date.now() - i.start) / 1000) : 0;
               const cur = stepAt(el);
               const prog = i.status === "done" ? 100 : i.status === "working" ? Math.min(95, Math.round(100 * (1 - Math.exp(-el / 45)))) : 0;
-              const fatal = i.error === "This is not a PDF file." || i.error?.startsWith("Too large");
+              const fatal = i.error === "This is not a PDF file." || i.error === DUP || i.error?.startsWith("Too large");
               return (
                 <li key={i.id} className="relative overflow-hidden rounded-lg bg-white/[0.04] ring-1 ring-white/10">
                   <div className="flex items-center gap-3 px-3 py-2.5">
@@ -203,7 +254,10 @@ export default function Uploader({ onSave }) {
                           </div>
                         ))}
                       </div>
-                      <p className="mt-2 text-[11px] text-stone-500">Usually 1–2 minutes. Keep this tab open.</p>
+                      <p className="mt-2 text-[11px] text-stone-500">
+                        {i.attempt > 1 || i.waiting ? <span className="text-amber-300">Failed ({i.lastError || "error"}). Retrying automatically · attempt {i.attempt}{i.waiting ? ` · next try in ${i.waiting}s` : ""}. </span> : null}
+                        Usually 1–2 minutes. Keep this tab open.
+                      </p>
                     </div>
                   )}
                   {i.status === "done" && (

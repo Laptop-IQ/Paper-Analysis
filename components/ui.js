@@ -1,7 +1,8 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useBookmarks } from "../lib/useBookmarks";
+import { useBookmarks, validBookmarkCount } from "../lib/useBookmarks";
+import { usePapers } from "../lib/usePapers";
 
 // "indigo" is the brand accent (deep teal); the key name is kept for compatibility.
 export const TONE = {
@@ -40,7 +41,8 @@ export const levelFor = (p) =>
 export function Shell({ children }) {
   const path = usePathname();
   const { map } = useBookmarks();
-  const n = Object.keys(map).length;
+  const { list } = usePapers();
+  const n = validBookmarkCount(map, list.map((p) => p.id));
   const links = [
     ["/", "Papers"],
     ["/overall", "Overall"],

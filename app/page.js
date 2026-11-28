@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePapers } from "../lib/usePapers";
+import { pruneBookmarks } from "../lib/useBookmarks";
 import { countPaperData, purgePaperData } from "../lib/paperDelete";
 import DeletePaperDialog, { Icon } from "../components/DeletePaperDialog";
 import UndoToast from "../components/UndoToast";
@@ -10,7 +11,7 @@ import { toRows, tally, qHref } from "../lib/analysis";
 import { Shell, Card, Ring, Bar, Chip, pct, toneFor } from "../components/ui";
 
 export default function Home() {
-  const { list, uploaded, update } = usePapers();
+  const { list, uploaded, update, ready } = usePapers();
   const [showAll, setShowAll] = useState(false); // default: sirf 2 papers
   const LIMIT = 2;
 
@@ -34,6 +35,14 @@ export default function Home() {
       flush();
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Page khulte hi: jin papers ka ab wajood nahi, unke leftover bookmarks saaf karo.
+  const pruned = useRef(false);
+  useEffect(() => {
+    if (!ready || pruned.current) return;
+    pruned.current = true;
+    pruneBookmarks(list.map((p) => p.id));
+  }, [ready]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const askRemove = (p) => {
     const t = tally(toRows(p), p.marks);
@@ -107,7 +116,7 @@ export default function Home() {
             ))}
           </ol>
         </div>
-        <Uploader onSave={(p) => update((u) => [...u, p])} />
+        <Uploader existing={uploaded} onSave={(p) => update((u) => [...u, p])} />
       </section>
 
       <div className="mt-10 flex flex-wrap items-center justify-between gap-3">
