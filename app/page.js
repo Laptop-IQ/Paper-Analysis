@@ -1,4 +1,5 @@
 "use client";
+import { useState } from "react";
 import Link from "next/link";
 import { usePapers } from "../lib/usePapers";
 import { deletePdf } from "../lib/pdfStore";
@@ -8,6 +9,8 @@ import { Shell, Card, Ring, Bar, Chip, pct, toneFor } from "../components/ui";
 
 export default function Home() {
   const { list, update } = usePapers();
+  const [showAll, setShowAll] = useState(false); // default: sirf 2 papers
+  const LIMIT = 2;
 
   function remove(p) {
     if (!confirm(`Delete "${p.title}"?`)) return;
@@ -64,12 +67,14 @@ export default function Home() {
         <h2 className="font-serif text-2xl font-semibold">
           My papers <span className="text-stone-400">({list.length})</span>
         </h2>
-        <Link
-          href="/overall"
-          className="rounded-lg bg-stone-900 px-4 py-2 text-sm font-semibold text-white hover:bg-stone-700"
-        >
-          View overall analysis →
-        </Link>
+        <div className="flex items-center gap-2">
+          <Link
+            href="/overall"
+            className="rounded-lg bg-stone-900 px-4 py-2 text-sm font-semibold text-white hover:bg-stone-700"
+          >
+            View overall analysis →
+          </Link>
+        </div>
       </div>
 
       {list.length === 0 && (
@@ -78,7 +83,7 @@ export default function Home() {
         </p>
       )}
       <div className="mt-4 grid gap-5 md:grid-cols-2">
-        {list.map((p) => {
+        {(showAll ? list : list.slice(0, LIMIT)).map((p) => {
           const rows = toRows(p),
             t = tally(rows, p.marks),
             max = t.total * p.marks.right;
@@ -159,6 +164,18 @@ export default function Home() {
           );
         })}
       </div>
+
+      {list.length > LIMIT && (
+        <div className="mt-5 text-center">
+          <button
+            type="button"
+            onClick={() => setShowAll((v) => !v)}
+            className="rounded-lg border border-stone-300 px-5 py-2 text-sm font-semibold hover:bg-stone-100"
+          >
+            {showAll ? "Show less" : `View more (${list.length - LIMIT})`}
+          </button>
+        </div>
+      )}
     </Shell>
   );
 }

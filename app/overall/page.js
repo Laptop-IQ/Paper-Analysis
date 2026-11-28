@@ -1,4 +1,5 @@
 "use client";
+import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { usePapers } from "../../lib/usePapers";
@@ -24,6 +25,8 @@ const topBy = (arr, k, n = 5) =>
 export default function Overall() {
   const router = useRouter();
   const { list } = usePapers();
+  const [showPlan, setShowPlan] = useState(false); // default: hidden
+  const [showPapers, setShowPapers] = useState(false); // default: hidden
   const A = aggregate(list),
     n = list.length;
   const tot = A.perPaper.reduce(
@@ -74,6 +77,47 @@ export default function Overall() {
     </Card>
   );
 
+  // ---- 80/20 plan: jo topics sabse zyada aate hain (20%), wahi ~80% questions cover karte hain ----
+  const TARGET = 75;
+  const avgScore = n ? tot.score / n : 0,
+    maxPer = n ? tot.max / n : 0;
+  const curPct = pct(tot.score, tot.max);
+  const gapMarks = Math.max(
+    0,
+    +((maxPer * TARGET) / 100 - avgScore).toFixed(1),
+  );
+  const plan = A.sections.map((sec) => {
+    const ts = A.topics
+      .filter((t) => t.section === sec.name)
+      .sort((a, b) => b.total - a.total);
+    const secTotal = ts.reduce((a, t) => a + t.total, 0);
+    const vital = [];
+    let cum = 0;
+    for (const t of ts) {
+      if (secTotal && cum / secTotal >= 0.8) break;
+      cum += t.total;
+      vital.push({
+        ...t,
+        wt: (t.total / secTotal) * 100,
+        cum: (cum / secTotal) * 100,
+        acc: pct(t.c, t.c + t.w),
+      });
+    }
+    return { name: sec.name, count: ts.length, vital };
+  });
+  const vitalLostPer = n
+    ? plan.reduce((a, s) => a + s.vital.reduce((x, t) => x + t.lost, 0), 0) / n
+    : 0;
+  const needRecover = vitalLostPer
+    ? Math.round((gapMarks / vitalLostPer) * 100)
+    : 0;
+  const tip = (t) =>
+    t.s === 0 && t.w === 0
+      ? "Strong hai, bas revise karte raho."
+      : t.s >= t.w
+        ? "Skip zyada hua: basics aur shortcuts pakke karo, easy questions chhodo mat."
+        : "Galtiyan zyada: concept revise karo, pakka na ho to guess mat karo (negative marking).";
+
   return (
     <Shell>
       <h1 className="font-serif text-3xl font-semibold tracking-tight">
@@ -106,6 +150,97 @@ export default function Overall() {
         <Stat label="Skipped" value={tot.s} sub="across all papers" />
       </div>
 
+      {n > 0 && (
+        <Card className="mt-6 p-5">
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="font-bold">Path to {TARGET}%: 80/20 plan</h2>
+            <button
+              type="button"
+              onClick={() => setShowPlan((v) => !v)}
+              aria-expanded={showPlan}
+              className="rounded-full border border-stone-300 px-3 py-1 text-xs font-medium hover:bg-stone-100"
+            >
+              {showPlan ? "Hide" : "Show"}
+            </button>
+          </div>
+          {showPlan && (
+            <>
+              {gapMarks === 0 ? (
+                <p className="mt-1 text-sm text-emerald-700">
+                  Tum already {curPct}% pe ho, target {TARGET}% se upar. Neeche
+                  ke topics pakke rakho.
+                </p>
+              ) : (
+                <p className="mt-1 text-sm text-stone-600">
+                  Abhi <b>{curPct}%</b> ({avgScore.toFixed(1)}/
+                  {Math.round(maxPer)}). {TARGET}% ke liye har paper me{" "}
+                  <b>{gapMarks} marks</b> aur chahiye. Exam me jo topics sabse
+                  zyada aate hain, unhe pehle seekho: har section ke neeche diye
+                  topics hi lagbhag 80% questions cover karte hain.{" "}
+                  {needRecover > 100 ? (
+                    "Inme se sab recover karke bhi kam padega, baaki topics pe bhi kaam chahiye."
+                  ) : (
+                    <>
+                      In topics me jo marks ja rahe hain unka sirf{" "}
+                      <b>{needRecover}%</b> recover kar liya to {TARGET}% ho
+                      jaayega.
+                    </>
+                  )}
+                </p>
+              )}
+              {plan.map((sec) => (
+                <div key={sec.name} className="mt-5">
+                  <h3 className="text-sm font-semibold">
+                    {sec.name}{" "}
+                    <span className="font-normal text-stone-500">
+                      : {sec.count} me se top {sec.vital.length} topics = 80%
+                      questions
+                    </span>
+                  </h3>
+                  <ol className="mt-2 space-y-2 text-sm">
+                    {sec.vital.map((t, i) => (
+                      <li
+                        key={t.topic}
+                        className="rounded-xl border border-stone-200 p-3"
+                      >
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="grid h-5 w-5 place-items-center rounded-full bg-stone-900 text-xs font-bold text-white">
+                            {i + 1}
+                          </span>
+                          <Link
+                            href={qHref("all", {
+                              section: t.section,
+                              topic: t.topic,
+                            })}
+                            className="font-semibold text-teal-700 hover:underline"
+                          >
+                            {t.topic}
+                          </Link>
+                          <Chip tone={toneFor(t.acc)}>{t.acc}% accuracy</Chip>
+                          <span className="ml-auto text-xs text-stone-500">
+                            {t.wt.toFixed(1)}% weightage · cumulative{" "}
+                            {t.cum.toFixed(0)}% · {+(t.lost / n).toFixed(1)}{" "}
+                            marks lost/paper
+                          </span>
+                        </div>
+                        <p className="mt-1 text-xs text-stone-600">
+                          {t.w} wrong, {t.s} skipped. {tip(t)}
+                        </p>
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+              ))}
+              <p className="mt-4 text-xs text-stone-400">
+                Weightage = us topic ke questions ÷ section ke total questions.
+                Jitne zyada papers upload karoge, ye utna reliable hoga aur khud
+                update hota rahega.
+              </p>
+            </>
+          )}
+        </Card>
+      )}
+
       <Card className="mt-6 p-5">
         <h2 className="font-bold">Score trend</h2>
         <p className="text-xs text-stone-500">
@@ -121,51 +256,63 @@ export default function Overall() {
         </div>
       </Card>
 
-      <h2 className="mt-10 font-serif text-xl font-semibold">Papers</h2>
-      <Card className="mt-3 overflow-x-auto">
-        <table className="w-full text-left text-sm">
-          <thead className="border-b border-stone-200 bg-stone-50/70 text-[11px] uppercase tracking-[0.08em] text-stone-500">
-            <tr>
-              <th className="p-3">#</th>
-              <th className="p-3">Paper</th>
-              <th className="p-3">Score</th>
-              <th className="p-3">Correct</th>
-              <th className="p-3">Wrong</th>
-              <th className="p-3">Skipped</th>
-              <th className="p-3">Accuracy</th>
-            </tr>
-          </thead>
-          <tbody>
-            {A.perPaper.map((p, i) => (
-              <tr key={p.paper.id} className="border-t border-stone-100">
-                <td className="p-3 text-stone-400">P{i + 1}</td>
-                <td className="p-3">
-                  <Link
-                    href={`/paper?id=${p.paper.id}`}
-                    className="font-medium text-teal-700 hover:underline"
-                  >
-                    {p.paper.title}
-                  </Link>
-                </td>
-                <td className="p-3">
-                  <span className="font-semibold">
-                    {p.score}/{p.max}
-                  </span>
-                  <Bar
-                    value={pct(p.score, p.max)}
-                    tone={toneFor(pct(p.score, p.max))}
-                    className="mt-1 w-28"
-                  />
-                </td>
-                <td className="p-3">{p.c}</td>
-                <td className="p-3">{p.w}</td>
-                <td className="p-3">{p.s}</td>
-                <td className="p-3">{pct(p.c, p.c + p.w)}%</td>
+      <div className="mt-10 flex items-center justify-between gap-3">
+        <h2 className="font-serif text-xl font-semibold">Papers</h2>
+        <button
+          type="button"
+          onClick={() => setShowPapers((v) => !v)}
+          aria-expanded={showPapers}
+          className="rounded-full border border-stone-300 px-3 py-1 text-xs font-medium hover:bg-stone-100"
+        >
+          {showPapers ? "Hide" : "Show"}
+        </button>
+      </div>
+      {showPapers && (
+        <Card className="mt-3 overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead className="border-b border-stone-200 bg-stone-50/70 text-[11px] uppercase tracking-[0.08em] text-stone-500">
+              <tr>
+                <th className="p-3">#</th>
+                <th className="p-3">Paper</th>
+                <th className="p-3">Score</th>
+                <th className="p-3">Correct</th>
+                <th className="p-3">Wrong</th>
+                <th className="p-3">Skipped</th>
+                <th className="p-3">Accuracy</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </Card>
+            </thead>
+            <tbody>
+              {A.perPaper.map((p, i) => (
+                <tr key={p.paper.id} className="border-t border-stone-100">
+                  <td className="p-3 text-stone-400">P{i + 1}</td>
+                  <td className="p-3">
+                    <Link
+                      href={`/paper?id=${p.paper.id}`}
+                      className="font-medium text-teal-700 hover:underline"
+                    >
+                      {p.paper.title}
+                    </Link>
+                  </td>
+                  <td className="p-3">
+                    <span className="font-semibold">
+                      {p.score}/{p.max}
+                    </span>
+                    <Bar
+                      value={pct(p.score, p.max)}
+                      tone={toneFor(pct(p.score, p.max))}
+                      className="mt-1 w-28"
+                    />
+                  </td>
+                  <td className="p-3">{p.c}</td>
+                  <td className="p-3">{p.w}</td>
+                  <td className="p-3">{p.s}</td>
+                  <td className="p-3">{pct(p.c, p.c + p.w)}%</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Card>
+      )}
 
       <h2 className="mt-10 font-serif text-xl font-semibold">Sections</h2>
       <Card className="mt-3 overflow-x-auto">
@@ -231,7 +378,11 @@ export default function Overall() {
               <tbody>
                 {A.topics
                   .filter((t) => t.section === s.name)
-                  .sort((a, b) => pct(a.c, a.total) - pct(b.c, b.total))
+                  .sort(
+                    (a, b) =>
+                      b.total - a.total ||
+                      pct(a.c, a.total) - pct(b.c, b.total),
+                  )
                   .map((t) => {
                     const p = pct(t.c, t.total);
                     const secTotal = A.topics
