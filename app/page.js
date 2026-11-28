@@ -1,22 +1,69 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePapers } from "../lib/usePapers";
-import { deletePdf } from "../lib/pdfStore";
+import { countPaperData, purgePaperData } from "../lib/paperDelete";
+import DeletePaperDialog, { Icon } from "../components/DeletePaperDialog";
+import UndoToast from "../components/UndoToast";
 import Uploader from "../components/Uploader";
 import { toRows, tally, qHref } from "../lib/analysis";
 import { Shell, Card, Ring, Bar, Chip, pct, toneFor } from "../components/ui";
 
 export default function Home() {
-  const { list, update } = usePapers();
+  const { list, uploaded, update } = usePapers();
   const [showAll, setShowAll] = useState(false); // default: sirf 2 papers
   const LIMIT = 2;
 
-  function remove(p) {
-    if (!confirm(`Delete "${p.title}"?`)) return;
-    deletePdf(p.id).catch(() => {});
+  // ---- Pro delete: confirm modal -> turant hide -> 8 sec Undo -> tab permanent safai ----
+  const [confirmP, setConfirmP] = useState(null); // { p, counts }
+  const [undo, setUndo] = useState(null); // { id, title }
+  const pending = useRef(null); // { raw, index } jab tak Undo possible hai
+
+  const flush = () => {
+    // undo window khatam: ab asli delete
+    if (pending.current) {
+      purgePaperData(pending.current.raw.id);
+      pending.current = null;
+    }
+    setUndo(null);
+  };
+  useEffect(() => {
+    window.addEventListener("pagehide", flush);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      flush();
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const askRemove = (p) => {
+    const t = tally(toRows(p), p.marks);
+    setConfirmP({
+      p,
+      counts: countPaperData(p.id),
+      stats: { ...t, max: t.total * p.marks.right },
+    });
+  };
+  const doRemove = () => {
+    const { p } = confirmP;
+    setConfirmP(null);
+    flush(); // pichla pending delete pehle final kar do
+    const index = uploaded.findIndex((x) => x.id === p.id);
+    if (index < 0) return;
+    pending.current = { raw: uploaded[index], index };
     update((u) => u.filter((x) => x.id !== p.id));
-  }
+    setUndo({ id: p.id, title: p.title });
+  };
+  const undoRemove = () => {
+    const pd = pending.current;
+    if (!pd) return;
+    pending.current = null;
+    update((u) =>
+      u.some((x) => x.id === pd.raw.id)
+        ? u
+        : [...u.slice(0, pd.index), pd.raw, ...u.slice(pd.index)],
+    );
+    setUndo(null);
+  };
 
   return (
     <Shell>
@@ -153,9 +200,11 @@ export default function Home() {
                 )}
                 {p.uploaded && (
                   <button
-                    onClick={() => remove(p)}
-                    className="ml-auto text-stone-400 hover:text-rose-600"
+                    onClick={() => askRemove(p)}
+                    aria-label={`Delete ${p.title}`}
+                    className="ml-auto inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-stone-500 outline-none transition-colors hover:bg-rose-50 hover:text-rose-700 focus-visible:ring-2 focus-visible:ring-rose-500"
                   >
+                    <Icon n="trash" className="h-4 w-4" />
                     Delete
                   </button>
                 )}
@@ -175,6 +224,19 @@ export default function Home() {
             {showAll ? "Show less" : `View more (${list.length - LIMIT})`}
           </button>
         </div>
+      )}
+      <DeletePaperDialog
+        data={confirmP}
+        onConfirm={doRemove}
+        onCancel={() => setConfirmP(null)}
+      />
+      {undo && (
+        <UndoToast
+          key={undo.id}
+          title={undo.title}
+          onUndo={undoRemove}
+          onExpire={flush}
+        />
       )}
     </Shell>
   );
