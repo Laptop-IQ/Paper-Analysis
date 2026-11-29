@@ -94,11 +94,6 @@ concept is the specific sub-concept the question tests, picked from the hint wor
 pdfPage is the PDF page number where the question appears (count the cover page as page 1).
 Write out any statements, equations or table text that can be read as text. For a comprehension passage, include it only in the first sub-question's text and do not repeat it. For image-based options, use "" as the option text and "Option N" as correctAnswerText. Include every question and skip none. Do not output the candidate's name or roll number.`;
 
-const PARTS = Math.max(1, +process.env.ANALYZE_CONCURRENCY || 4); // parallel Gemini calls
-// Free tier me har Gemini call = 1 request (daily limit ~20). Isliye default me PDF sirf 2 parts me tootta hai.
-// 1 = sabse kam quota (ek call/paper), 4 = sabse tezz (paid key ke liye).
-const MAX_PARTS = Math.max(1, +process.env.ANALYZE_MAX_PARTS || 2);
-
 const toInt = (v) => (Number.isInteger(v) ? v : typeof v === "string" && /^\s*\d+\s*$/.test(v) ? +v : v);
 
 // Truncated / adhoore JSON se bhi poori ho chuki rows bacha lo.
@@ -162,95 +157,54 @@ const parseRows = (text) => {
   return { title, q, total: all.length, partial };
 };
 
-const score = (r) => (r[3] || "").length + (r[7] || []).filter(Boolean).length * 50;
 
-// Runs fn over items with at most `n` in flight; keeps result order.
-async function pool(items, n, fn) {
-  const out = new Array(items.length);
-  let next = 0;
-  await Promise.all(
-    Array.from({ length: Math.min(n, items.length) }, async () => {
-      while (next < items.length) {
-        const i = next++;
-        out[i] = await fn(items[i], i);
-      }
-    }),
-  );
-  return out;
-}
-
+// Ek request = PDF ka ek part (part / parts form fields). Client har part ko alag bhejta hai,
+// taaki fail hone par sirf wahi part dobara chale, poora paper nahi.
 export async function POST(req) {
-  const file = (await req.formData()).get("file");
+  const form = await req.formData();
+  const file = form.get("file");
   if (!file || typeof file === "string")
     return Response.json({ error: "No PDF received." }, { status: 400 });
   if (file.size > 14 * 1024 * 1024)
     return Response.json({ error: "PDF must be under 14 MB." }, { status: 400 });
+  const want = Math.min(6, Math.max(1, parseInt(form.get("parts")) || 1));
+  const part = Math.max(0, parseInt(form.get("part")) || 0);
 
   const buf = Buffer.from(await file.arrayBuffer());
-  const chunks = await splitPdf(buf, { maxParts: MAX_PARTS });
+  const chunks = await splitPdf(buf, { maxParts: want });
   const jobs = chunks || [{ data: buf.toString("base64"), offset: 0 }];
+  // Chhota PDF = 1 hi part; extra part ki request Gemini ko bina bheje khaali lauta do.
+  if (part >= jobs.length) return Response.json({ parts: jobs.length, part, skipped: true, title: "", q: [], partial: false, total: 0 });
+  const c = jobs[part];
 
   try {
-    const results = await pool(jobs, PARTS, async (c) => {
-      const note = chunks
-        ? `NOTE: This PDF holds only pages ${c.from}-${c.to} of the full paper. ` +
-          `The first page may repeat from the previous part, so include a question even if it is cut off at a page edge. ` +
-          `pdfPage must count THIS file's first page as 1. Use "" as the title if no exam name is visible.\n\n`
-        : "";
-      // Quota bachane ke liye ek part ke max 2 requests; adhoora JSON aaye to jitni rows mili wahi rakho.
-      let r = null, lastErr = null, lastText = "";
-      for (let t = 1; t <= 2; t++) {
-        const text = await askGemini([
-          { inline_data: { mime_type: "application/pdf", data: c.data } },
-          { text: note + PROMPT },
-        ]);
-        try {
-          const cur = parseRows(text);
-          if (!r || cur.q.length > r.q.length) r = cur;
-          if (!cur.partial) break;
-          console.error(`[analyze] part ${c.from ?? 1}: output cut off, salvaged ${cur.q.length} rows (try ${t})`);
-        } catch (e) {
-          lastErr = e;
-          lastText = text;
-          console.error(`[analyze] part ${c.from ?? 1} parse failed (try ${t}):`, e.message, text.slice(0, 150));
-        }
-      }
-      if (!r)
-        throw Object.assign(
-          new Error(`Could not read the paper data (pages ${c.from ?? 1}+: ${lastErr?.message}). Gemini said: ${lastText.slice(0, 120).replace(/\s+/g, " ")}`),
-          { status: 422 },
-        );
-      r.q.forEach((row) => { if (row[8]) row[8] += c.offset; });
-      return r;
-    });
-
-    // Merge: overlap se aaye duplicates (section + qNo) me poora wala row rakho.
-    const seen = new Map();
-    for (const r of results)
-      for (const row of r.q) {
-        const k = row[0] + "|" + row[1];
-        const old = seen.get(k);
-        if (!old || score(row) > score(old)) seen.set(k, row);
-      }
-    if (!seen.size)
+    const note = chunks
+      ? `NOTE: This PDF holds only pages ${c.from}-${c.to} of the full paper. ` +
+        `The first page may repeat from the previous part, so include a question even if it is cut off at a page edge. ` +
+        `pdfPage must count THIS file's first page as 1. Use "" as the title if no exam name is visible.\n\n`
+      : "";
+    const text = await askGemini([
+      { inline_data: { mime_type: "application/pdf", data: c.data } },
+      { text: note + PROMPT },
+    ]);
+    let r;
+    try {
+      r = parseRows(text);
+    } catch (e) {
+      console.error(`[analyze] part ${part + 1} parse failed:`, e.message, text.slice(0, 150));
       throw Object.assign(
-        new Error(
-          "No questions with chosen/correct answers were found. This looks like a plain question paper, not a response sheet " +
-            "(it needs the green-tick answers and your chosen options). " +
-            `[parts: ${results.map((r, i) => `${i + 1}: ${r.total} rows`).join(", ")}]`,
-        ),
+        new Error(`Could not read part ${part + 1} (${e.message}). Gemini said: ${text.slice(0, 120).replace(/\s+/g, " ")}`),
         { status: 422 },
       );
-    const title = results.map((r) => r.title).find((t) => t && t.trim()) || "";
-    return Response.json({ title, q: [...seen.values()] });
+    }
+    if (r.partial) console.error(`[analyze] part ${part + 1}: output cut off, salvaged ${r.q.length} rows`);
+    r.q.forEach((row) => { if (row[8]) row[8] += c.offset; });
+    return Response.json({ parts: jobs.length, part, title: r.title || "", q: r.q, partial: r.partial, total: r.total });
   } catch (e) {
     console.error("[analyze] failed:", e);
     if (e.status === 422) return Response.json({ error: e.message }, { status: 422 });
-    if (e instanceof SyntaxError || e.message === "empty" || e instanceof TypeError)
-      return Response.json(
-        { error: "Could not read the paper data. Is this an SSC response-sheet PDF? Please try again." },
-        { status: 422 },
-      );
+    if (e instanceof SyntaxError || e instanceof TypeError)
+      return Response.json({ error: "Could not read the paper data. Is this an SSC response-sheet PDF? Please try again." }, { status: 422 });
     return Response.json({ error: e.message, daily: !!e.daily }, { status: e.status || 502 });
   }
 }

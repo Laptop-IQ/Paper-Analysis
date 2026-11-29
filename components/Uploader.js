@@ -12,6 +12,42 @@ const fmtSize = (b) => (b > 1048576 ? (b / 1048576).toFixed(1) + " MB" : Math.ro
 const mmss = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 
 const fpOf = (f) => `${f.name}|${f.size}|${f.lastModified}`;
+const MIN_Q = 100; // is se kam questions = adhoora paper (SSC paper = 100)
+const WANT_PARTS = Math.min(6, Math.max(1, +process.env.NEXT_PUBLIC_ANALYZE_MAX_PARTS || 2)); // PDF kitne parts me
+const MAX_PART_TRIES = 3; // ek part max itni bar Gemini ko jayega
+
+const rowScore = (r) => (r[3] || "").length + (r[7] || []).filter(Boolean).length * 50;
+
+// Saare parts ki rows jodo; overlap ke duplicate (section + qNo) me poora wala rakho.
+function mergeParts(results) {
+  const seen = new Map();
+  Object.keys(results).sort((a, b) => a - b).forEach((p) =>
+    results[p].q.forEach((row) => {
+      const k = row[0] + "|" + row[1];
+      const old = seen.get(k);
+      if (!old || rowScore(row) > rowScore(old)) seen.set(k, row);
+    }));
+  return [...seen.values()];
+}
+
+// Kaun se parts dobara padhne hain: adhoora/khaali part, ya question-number ke gap ke paas wale parts.
+function weakParts(job, merged) {
+  const weak = new Set();
+  const ps = Object.keys(job.results).map(Number);
+  ps.forEach((p) => { const r = job.results[p]; if (!r.skipped && (r.partial || r.q.length === 0)) weak.add(p); });
+  const bySec = new Map();
+  merged.forEach((r) => { if (!bySec.has(r[0])) bySec.set(r[0], new Set()); bySec.get(r[0]).add(r[1]); });
+  bySec.forEach((nums, sec) => {
+    const max = Math.max(...nums);
+    for (let n = 1; n < max; n++)
+      if (!nums.has(n))
+        ps.forEach((p) => {
+          const has = (x) => job.results[p].q.some((r) => r[0] === sec && r[1] === x);
+          if (has(n - 1) || has(n + 1)) weak.add(p);
+        });
+  });
+  return [...weak].filter((p) => (job.tries[p] || 0) < MAX_PART_TRIES);
+}
 const DUP = "Already uploaded. This paper is already in your list.";
 
 export default function Uploader({ onSave, existing = [] }) {
@@ -24,6 +60,7 @@ export default function Uploader({ onSave, existing = [] }) {
   const running = useRef(false);
   const batch = useRef(0);
   const addRef = useRef(null);
+  const jobs = useRef({}); // har file ka progress (kaun se parts ho gaye) - retry yahin se aage badhta hai
   const existingRef = useRef(existing);
   existingRef.current = existing;
   const itemsRef = useRef([]);
@@ -31,8 +68,9 @@ export default function Uploader({ onSave, existing = [] }) {
   const patch = (id, p) => setItems((l) => l.map((i) => (i.id === id ? { ...i, ...p } : i)));
   const working = items.some((i) => i.status === "working");
 
-  // Auto-retry: transient failures (Gemini busy, network, bad parse) retry on their own until it works.
-  // Only permanent problems stop it: bad request/auth errors, storage full, or the user pressing Cancel.
+  // Pipeline: Upload -> Extract (parts) -> Match answers -> Analyse.
+  // Har stage ka result `job` me yaad rehta hai, isliye retry wahin se shuru hota hai jahan ruka tha:
+  // sirf fail/adhoore parts dobara Gemini ko jate hain, aur Analyse fail ho to Gemini dobara nahi bulata.
   async function run(id, file) {
     const ctrl = new AbortController();
     ctrls.current[id] = ctrl;
@@ -41,22 +79,74 @@ export default function Uploader({ onSave, existing = [] }) {
         const t = setTimeout(res, ms);
         ctrl.signal.addEventListener("abort", () => { clearTimeout(t); res(); }, { once: true });
       });
+    const job = (jobs.current[id] ||= { results: {}, tries: {}, redo: new Set(), parts: null, merged: null });
+    const stage = (n, extra) => patch(id, { stage: n, ...extra });
+    const isFatal = (e) => e.fatal || [400, 401, 403, 404].includes(e.status);
     let attempt = 0, unreadable = 0;
     try {
       for (;;) {
         attempt++;
         patch(id, { status: "working", start: Date.now(), error: null, attempt, waiting: 0 });
         try {
-          const fd = new FormData();
-          fd.append("file", file);
-          const res = await fetch("/api/analyze", { method: "POST", body: fd, signal: ctrl.signal });
-          const data = await res.json().catch(() => ({}));
-          if (!res.ok) {
-            const err = new Error(data.error || "Analysis failed");
-            err.status = res.status;
-            if (data.daily) err.fatal = true; // daily quota khatam: baar baar retry se kuch nahi hoga
-            throw err;
+          if (!job.merged) {
+            // 1) Upload
+            stage(0);
+            await file.arrayBuffer();
+
+            // 2) Extract: sirf wo parts jo abhi tak nahi hue ya dobara padhne hain
+            const total = job.parts ?? WANT_PARTS;
+            const todo = [];
+            for (let p = 0; p < total; p++) if (!job.results[p] || job.redo.has(p)) todo.push(p);
+            stage(1, { partsTodo: todo.map((p) => p + 1).join(", "), partsTotal: total });
+            const fetchPart = async (p) => {
+              const fd = new FormData();
+              fd.append("file", file);
+              fd.append("part", String(p));
+              fd.append("parts", String(WANT_PARTS));
+              const res = await fetch("/api/analyze", { method: "POST", body: fd, signal: ctrl.signal });
+              const data = await res.json().catch(() => ({}));
+              if (!res.ok) {
+                const err = new Error(data.error || "Analysis failed");
+                err.status = res.status;
+                if (data.daily) err.fatal = true; // daily quota khatam: baar baar retry se kuch nahi hoga
+                throw err;
+              }
+              job.tries[p] = (job.tries[p] || 0) + 1;
+              job.parts = data.parts;
+              const prev = job.results[p];
+              if (!prev || data.q.length > prev.q.length || (prev.partial && !data.partial)) job.results[p] = data;
+              job.redo.delete(p);
+            };
+            const settled = await Promise.allSettled(todo.map(fetchPart));
+            const bad = settled.filter((x) => x.status === "rejected").map((x) => x.reason);
+            if (bad.length) throw bad.find(isFatal) || bad.find((e) => e.name === "AbortError") || bad[0];
+
+            // 3) Match answers: parts jodo, gaps/adhoore parts pakdo
+            stage(2);
+            const merged = mergeParts(job.results);
+            if (!merged.length) {
+              job.results = {}; job.tries = {}; job.parts = null;
+              const err = new Error(
+                "No questions with chosen/correct answers were found. This looks like a plain question paper, not a response sheet " +
+                  "(it needs the green-tick answers and your chosen options).",
+              );
+              err.status = 422;
+              throw err;
+            }
+            const weak = merged.length < MIN_Q ? weakParts(job, merged) : [];
+            if (weak.length) {
+              weak.forEach((p) => job.redo.add(p));
+              const err = new Error(`Only ${merged.length} of ${MIN_Q} questions found. Re-reading part ${weak.map((p) => p + 1).join(", ")} only`);
+              err.status = 206;
+              throw err;
+            }
+            const title = Object.keys(job.results).sort((a, b) => a - b).map((p) => job.results[p].title).find((t) => t && t.trim()) || "";
+            job.merged = { title, q: merged };
           }
+
+          // 4) Analyse + save (local; fail ho to sirf yahi stage dobara)
+          stage(3);
+          const data = job.merged;
           const title = data.title || file.name.replace(/\.pdf$/i, "");
           // Same paper under a different file name: same title + same question count
           const dup = existingRef.current.find((x) => x.title === title && x.q?.length === data.q.length);
@@ -77,15 +167,16 @@ export default function Uploader({ onSave, existing = [] }) {
             err.fatal = true;
             throw err;
           }
+          delete jobs.current[id];
           patch(id, { status: "done", paperId: p.id, count: data.q.length });
           return p.id;
         } catch (e) {
           if (ctrl.signal.aborted || e.name === "AbortError") throw e;
-          if (e.fatal || [400, 401, 403, 404].includes(e.status)) throw e;
+          if (isFatal(e)) throw e;
           // 422 = paper padha nahi ja saka. Kabhi temporary hota hai, isliye 3 baar try, phir ruk jao.
           if (e.status === 422 && ++unreadable >= 3) throw e;
-          const wait = Math.min(30, attempt * 3); // 3s, 6s, 9s ... max 30s
-          patch(id, { status: "working", start: 0, lastError: e.message, waiting: wait });
+          const wait = e.status === 206 ? 2 : Math.min(30, attempt * 3);
+          patch(id, { status: "working", start: 0, lastError: e.message, waiting: wait, resume: job.merged ? 3 : 1 });
           await sleep(wait * 1000);
           if (ctrl.signal.aborted) throw new DOMException("Cancelled", "AbortError");
         }
@@ -142,6 +233,7 @@ export default function Uploader({ onSave, existing = [] }) {
   }
   function remove(i) {
     ctrls.current[i.id]?.abort();
+    delete jobs.current[i.id];
     queue.current = queue.current.filter((q) => q.id !== i.id);
     if (i.status !== "working") setItems((l) => l.filter((x) => x.id !== i.id));
   }
@@ -218,8 +310,8 @@ export default function Uploader({ onSave, existing = [] }) {
           <ul className="mt-4 space-y-2" aria-live="polite">
             {items.map((i) => {
               const el = i.start ? Math.floor((Date.now() - i.start) / 1000) : 0;
-              const cur = stepAt(el);
-              const prog = i.status === "done" ? 100 : i.status === "working" ? Math.min(95, Math.round(100 * (1 - Math.exp(-el / 45)))) : 0;
+              const cur = i.stage ?? stepAt(el);
+              const prog = i.status === "done" ? 100 : i.status === "working" ? Math.max([0, 10, 60, 85][cur] ?? 0, Math.min(95, Math.round(100 * (1 - Math.exp(-el / 45))))) : 0;
               const fatal = i.error === "This is not a PDF file." || i.error === DUP || i.error?.startsWith("Too large");
               return (
                 <li key={i.id} className="relative overflow-hidden rounded-lg bg-white/[0.04] ring-1 ring-white/10">
@@ -258,14 +350,15 @@ export default function Uploader({ onSave, existing = [] }) {
                         ))}
                       </div>
                       <p className="mt-2 text-[11px] text-stone-500">
-                        {i.attempt > 1 || i.waiting ? <span className="text-amber-300">Failed ({i.lastError || "error"}). Retrying automatically · attempt {i.attempt}{i.waiting ? ` · next try in ${i.waiting}s` : ""}. </span> : null}
+                        {cur === 1 && i.partsTotal > 1 && !i.waiting ? <span className="text-stone-400">Reading part{i.partsTodo?.includes(",") ? "s" : ""} {i.partsTodo} of {i.partsTotal}. </span> : null}
+                        {i.attempt > 1 || i.waiting ? <span className="text-amber-300">Failed ({i.lastError || "error"}). Retrying automatically from <b>{STEPS[i.resume ?? 1]}</b> (finished steps are kept) · attempt {i.attempt}{i.waiting ? ` · next try in ${i.waiting}s` : ""}. </span> : null}
                         Usually 1–2 minutes. Keep this tab open.
                       </p>
                     </div>
                   )}
                   {i.status === "done" && (
-                    <p className={`px-3 pb-2.5 text-[11px] ${i.count < 90 ? "text-amber-300" : "text-stone-500"}`}>
-                      {i.count < 90 ? "Fewer questions than a full SSC paper were found. Check the analysis for gaps." : "Opening your analysis…"}
+                    <p className={`px-3 pb-2.5 text-[11px] ${i.count < MIN_Q ? "text-amber-300" : "text-stone-500"}`}>
+                      {i.count < MIN_Q ? `Fewer than ${MIN_Q} questions were found. Check the analysis for gaps.` : "Opening your analysis…"}
                     </p>
                   )}
                   {i.status === "error" && <p className="px-3 pb-2.5 text-xs text-rose-300">{i.error}</p>}
