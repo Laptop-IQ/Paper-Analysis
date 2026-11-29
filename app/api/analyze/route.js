@@ -169,6 +169,8 @@ export async function POST(req) {
     return Response.json({ error: "PDF must be under 14 MB." }, { status: 400 });
   const want = Math.min(6, Math.max(1, parseInt(form.get("parts")) || 1));
   const part = Math.max(0, parseInt(form.get("part")) || 0);
+  // Retry/Fix me: client batata hai kaunse questions miss hue the, Gemini sirf wahi nikaale.
+  const missing = String(form.get("missing") || "").replace(/[^\w\s,;:.\-()&]/g, "").slice(0, 400);
 
   const buf = Buffer.from(await file.arrayBuffer());
   const chunks = await splitPdf(buf, { maxParts: want });
@@ -178,11 +180,15 @@ export async function POST(req) {
   const c = jobs[part];
 
   try {
-    const note = chunks
+    const focus = missing
+      ? `FOCUS: These questions were missed earlier: ${missing}. Extract ONLY these questions (same row format) and skip every other question. ` +
+        `If none of them appear on these pages, return {"title":"","q":[]}.\n\n`
+      : "";
+    const note = focus + (chunks
       ? `NOTE: This PDF holds only pages ${c.from}-${c.to} of the full paper. ` +
         `The first page may repeat from the previous part, so include a question even if it is cut off at a page edge. ` +
         `pdfPage must count THIS file's first page as 1. Use "" as the title if no exam name is visible.\n\n`
-      : "";
+      : "");
     const text = await askGemini([
       { inline_data: { mime_type: "application/pdf", data: c.data } },
       { text: note + PROMPT },

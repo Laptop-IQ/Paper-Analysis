@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { buildPaper } from "../lib/buildPaper";
 import { savePdf } from "../lib/pdfStore";
+import { MIN_Q, WANT_PARTS, mergeParts, mergeRows, planRedo, fetchPartApi } from "../lib/extract";
 
 const MAX = 14 * 1024 * 1024;
 const STEPS = ["Upload", "Extract", "Match answers", "Analyse"];
@@ -12,42 +13,6 @@ const fmtSize = (b) => (b > 1048576 ? (b / 1048576).toFixed(1) + " MB" : Math.ro
 const mmss = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 
 const fpOf = (f) => `${f.name}|${f.size}|${f.lastModified}`;
-const MIN_Q = 100; // is se kam questions = adhoora paper (SSC paper = 100)
-const WANT_PARTS = Math.min(6, Math.max(1, +process.env.NEXT_PUBLIC_ANALYZE_MAX_PARTS || 2)); // PDF kitne parts me
-const MAX_PART_TRIES = 3; // ek part max itni bar Gemini ko jayega
-
-const rowScore = (r) => (r[3] || "").length + (r[7] || []).filter(Boolean).length * 50;
-
-// Saare parts ki rows jodo; overlap ke duplicate (section + qNo) me poora wala rakho.
-function mergeParts(results) {
-  const seen = new Map();
-  Object.keys(results).sort((a, b) => a - b).forEach((p) =>
-    results[p].q.forEach((row) => {
-      const k = row[0] + "|" + row[1];
-      const old = seen.get(k);
-      if (!old || rowScore(row) > rowScore(old)) seen.set(k, row);
-    }));
-  return [...seen.values()];
-}
-
-// Kaun se parts dobara padhne hain: adhoora/khaali part, ya question-number ke gap ke paas wale parts.
-function weakParts(job, merged) {
-  const weak = new Set();
-  const ps = Object.keys(job.results).map(Number);
-  ps.forEach((p) => { const r = job.results[p]; if (!r.skipped && (r.partial || r.q.length === 0)) weak.add(p); });
-  const bySec = new Map();
-  merged.forEach((r) => { if (!bySec.has(r[0])) bySec.set(r[0], new Set()); bySec.get(r[0]).add(r[1]); });
-  bySec.forEach((nums, sec) => {
-    const max = Math.max(...nums);
-    for (let n = 1; n < max; n++)
-      if (!nums.has(n))
-        ps.forEach((p) => {
-          const has = (x) => job.results[p].q.some((r) => r[0] === sec && r[1] === x);
-          if (has(n - 1) || has(n + 1)) weak.add(p);
-        });
-  });
-  return [...weak].filter((p) => (job.tries[p] || 0) < MAX_PART_TRIES);
-}
 const DUP = "Already uploaded. This paper is already in your list.";
 
 export default function Uploader({ onSave, existing = [] }) {
@@ -79,7 +44,7 @@ export default function Uploader({ onSave, existing = [] }) {
         const t = setTimeout(res, ms);
         ctrl.signal.addEventListener("abort", () => { clearTimeout(t); res(); }, { once: true });
       });
-    const job = (jobs.current[id] ||= { results: {}, tries: {}, redo: new Set(), parts: null, merged: null });
+    const job = (jobs.current[id] ||= { results: {}, tries: {}, redo: new Set(), parts: null, merged: null, hint: "" });
     const stage = (n, extra) => patch(id, { stage: n, ...extra });
     const isFatal = (e) => e.fatal || [400, 401, 403, 404].includes(e.status);
     let attempt = 0, unreadable = 0;
@@ -98,23 +63,15 @@ export default function Uploader({ onSave, existing = [] }) {
             const todo = [];
             for (let p = 0; p < total; p++) if (!job.results[p] || job.redo.has(p)) todo.push(p);
             stage(1, { partsTodo: todo.map((p) => p + 1).join(", "), partsTotal: total });
+            const hint = job.hint; // redo round me: sirf ye missing questions maango
             const fetchPart = async (p) => {
-              const fd = new FormData();
-              fd.append("file", file);
-              fd.append("part", String(p));
-              fd.append("parts", String(WANT_PARTS));
-              const res = await fetch("/api/analyze", { method: "POST", body: fd, signal: ctrl.signal });
-              const data = await res.json().catch(() => ({}));
-              if (!res.ok) {
-                const err = new Error(data.error || "Analysis failed");
-                err.status = res.status;
-                if (data.daily) err.fatal = true; // daily quota khatam: baar baar retry se kuch nahi hoga
-                throw err;
-              }
+              const data = await fetchPartApi(file, p, WANT_PARTS, job.redo.has(p) ? hint : "", ctrl.signal);
               job.tries[p] = (job.tries[p] || 0) + 1;
               job.parts = data.parts;
               const prev = job.results[p];
-              if (!prev || data.q.length > prev.q.length || (prev.partial && !data.partial)) job.results[p] = data;
+              if (prev && job.redo.has(p) && hint)
+                job.results[p] = { ...prev, q: mergeRows([...prev.q, ...data.q]), partial: data.partial }; // missing wale rows jodo
+              else if (!prev || data.q.length > prev.q.length || (prev.partial && !data.partial)) job.results[p] = data;
               job.redo.delete(p);
             };
             const settled = await Promise.allSettled(todo.map(fetchPart));
@@ -133,10 +90,11 @@ export default function Uploader({ onSave, existing = [] }) {
               err.status = 422;
               throw err;
             }
-            const weak = merged.length < MIN_Q ? weakParts(job, merged) : [];
-            if (weak.length) {
-              weak.forEach((p) => job.redo.add(p));
-              const err = new Error(`Only ${merged.length} of ${MIN_Q} questions found. Re-reading part ${weak.map((p) => p + 1).join(", ")} only`);
+            const plan = merged.length < MIN_Q ? planRedo(job, merged) : { parts: [], hint: "" };
+            if (plan.parts.length) {
+              plan.parts.forEach((p) => job.redo.add(p));
+              job.hint = plan.hint;
+              const err = new Error(`Only ${merged.length} of ${MIN_Q} questions found. Looking again for ${plan.hint || "the missing ones"} (part ${plan.parts.map((p) => p + 1).join(", ")})`);
               err.status = 206;
               throw err;
             }

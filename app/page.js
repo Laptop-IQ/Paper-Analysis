@@ -7,6 +7,7 @@ import { countPaperData, purgePaperData } from "../lib/paperDelete";
 import DeletePaperDialog, { Icon } from "../components/DeletePaperDialog";
 import UndoToast from "../components/UndoToast";
 import Uploader from "../components/Uploader";
+import FixPaper from "../components/FixPaper";
 import { toRows, tally, qHref } from "../lib/analysis";
 import { Shell, Card, Ring, Bar, Chip, pct, toneFor } from "../components/ui";
 
@@ -192,6 +193,10 @@ export default function Home() {
                 Accuracy on attempted questions:{" "}
                 <b className="text-stone-700">{acc}%</b>
               </p>
+              <FixPaper
+                raw={uploaded.find((u) => u.id === p.id)}
+                onFixed={(q) => update((l) => l.map((x) => (x.id === p.id ? { ...x, q } : x)))}
+              />
               <div className="mt-4 flex flex-wrap items-center gap-2 text-sm">
                 <Link
                   href={`/paper?id=${p.id}`}
