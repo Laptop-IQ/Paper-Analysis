@@ -1,4 +1,5 @@
 import { askGemini } from "../../../lib/gemini";
+import { splitPdf } from "../../../lib/pdfSplit";
 export const maxDuration = 300;
 
 const PROMPT = `This is an SSC exam candidate response-sheet PDF. Extract one row per question.
@@ -93,56 +94,163 @@ concept is the specific sub-concept the question tests, picked from the hint wor
 pdfPage is the PDF page number where the question appears (count the cover page as page 1).
 Write out any statements, equations or table text that can be read as text. For a comprehension passage, include it only in the first sub-question's text and do not repeat it. For image-based options, use "" as the option text and "Option N" as correctAnswerText. Include every question and skip none. Do not output the candidate's name or roll number.`;
 
+const PARTS = Math.max(1, +process.env.ANALYZE_CONCURRENCY || 4); // parallel Gemini calls
+// Free tier me har Gemini call = 1 request (daily limit ~20). Isliye default me PDF sirf 2 parts me tootta hai.
+// 1 = sabse kam quota (ek call/paper), 4 = sabse tezz (paid key ke liye).
+const MAX_PARTS = Math.max(1, +process.env.ANALYZE_MAX_PARTS || 2);
+
+const toInt = (v) => (Number.isInteger(v) ? v : typeof v === "string" && /^\s*\d+\s*$/.test(v) ? +v : v);
+
+// Truncated / adhoore JSON se bhi poori ho chuki rows bacha lo.
+function salvage(t) {
+  const qi = t.indexOf('"q"');
+  let i = qi >= 0 ? t.indexOf("[", qi) : t.indexOf("[");
+  if (i < 0) return [];
+  const rows = [];
+  let depth = 0, start = -1, inStr = false, esc = false;
+  for (i++; i < t.length; i++) {
+    const ch = t[i];
+    if (inStr) {
+      if (esc) esc = false;
+      else if (ch === "\\") esc = true;
+      else if (ch === '"') inStr = false;
+      continue;
+    }
+    if (ch === '"') inStr = true;
+    else if (ch === "[") { if (depth === 0) start = i; depth++; }
+    else if (ch === "]") {
+      depth--;
+      if (depth < 0) break;
+      if (depth === 0 && start >= 0) {
+        try { rows.push(JSON.parse(t.slice(start, i + 1))); } catch {}
+        start = -1;
+      }
+    }
+  }
+  return rows;
+}
+
+// Gemini kabhi {"title","q"} deta hai, kabhi sirf [[...]] array, kabhi ```json fence ke saath.
+function readJson(text) {
+  const t = text.trim().replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/, "");
+  try {
+    const j = JSON.parse(t);
+    return Array.isArray(j) ? { title: "", all: j, partial: false } : { title: j.title, all: Array.isArray(j.q) ? j.q : [], partial: false };
+  } catch {}
+  const all = salvage(t);
+  if (!all.length) throw new SyntaxError("unreadable JSON");
+  return { title: (t.match(/"title"\s*:\s*"([^"]*)"/) || [])[1] || "", all, partial: true };
+}
+
+const parseRows = (text) => {
+  const { title, all, partial } = readJson(text);
+  all.forEach((r) => { if (Array.isArray(r)) { r[1] = toInt(r[1]); r[4] = toInt(r[4]); r[5] = toInt(r[5]); } });
+  const q = all.filter(
+    (r) =>
+      Array.isArray(r) &&
+      r.length >= 7 &&
+      Number.isInteger(r[1]) &&
+      Number.isInteger(r[4]) &&
+      Number.isInteger(r[5]),
+  );
+  q.forEach((r) => {
+    r[7] = Array.isArray(r[7]) ? [...r[7], "", "", "", ""].slice(0, 4).map(String) : null;
+    r[8] = Number.isInteger(r[8]) ? r[8] : null;
+    r[9] = typeof r[9] === "string" ? r[9].trim().slice(0, 60) : "";
+    r.length = 10;
+  });
+  return { title, q, total: all.length, partial };
+};
+
+const score = (r) => (r[3] || "").length + (r[7] || []).filter(Boolean).length * 50;
+
+// Runs fn over items with at most `n` in flight; keeps result order.
+async function pool(items, n, fn) {
+  const out = new Array(items.length);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(n, items.length) }, async () => {
+      while (next < items.length) {
+        const i = next++;
+        out[i] = await fn(items[i], i);
+      }
+    }),
+  );
+  return out;
+}
+
 export async function POST(req) {
   const file = (await req.formData()).get("file");
   if (!file || typeof file === "string")
     return Response.json({ error: "No PDF received." }, { status: 400 });
   if (file.size > 14 * 1024 * 1024)
-    return Response.json(
-      { error: "PDF must be under 14 MB." },
-      { status: 400 },
-    );
+    return Response.json({ error: "PDF must be under 14 MB." }, { status: 400 });
 
-  const data = Buffer.from(await file.arrayBuffer()).toString("base64");
-  let text;
-  try {
-    text = await askGemini([
-      { inline_data: { mime_type: "application/pdf", data } },
-      { text: PROMPT },
-    ]);
-  } catch (e) {
-    return Response.json({ error: e.message }, { status: e.status || 502 });
-  }
+  const buf = Buffer.from(await file.arrayBuffer());
+  const chunks = await splitPdf(buf, { maxParts: MAX_PARTS });
+  const jobs = chunks || [{ data: buf.toString("base64"), offset: 0 }];
 
   try {
-    const json = JSON.parse(
-      text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1),
-    );
-    const q = json.q.filter(
-      (r) =>
-        Array.isArray(r) &&
-        r.length >= 7 &&
-        Number.isInteger(r[1]) &&
-        Number.isInteger(r[4]) &&
-        Number.isInteger(r[5]),
-    );
-    if (!q.length) throw new Error("empty");
-    q.forEach((r) => {
-      r[7] = Array.isArray(r[7])
-        ? [...r[7], "", "", "", ""].slice(0, 4).map(String)
-        : null;
-      r[8] = Number.isInteger(r[8]) ? r[8] : null;
-      r[9] = typeof r[9] === "string" ? r[9].trim().slice(0, 60) : "";
-      r.length = 10;
+    const results = await pool(jobs, PARTS, async (c) => {
+      const note = chunks
+        ? `NOTE: This PDF holds only pages ${c.from}-${c.to} of the full paper. ` +
+          `The first page may repeat from the previous part, so include a question even if it is cut off at a page edge. ` +
+          `pdfPage must count THIS file's first page as 1. Use "" as the title if no exam name is visible.\n\n`
+        : "";
+      // Quota bachane ke liye ek part ke max 2 requests; adhoora JSON aaye to jitni rows mili wahi rakho.
+      let r = null, lastErr = null, lastText = "";
+      for (let t = 1; t <= 2; t++) {
+        const text = await askGemini([
+          { inline_data: { mime_type: "application/pdf", data: c.data } },
+          { text: note + PROMPT },
+        ]);
+        try {
+          const cur = parseRows(text);
+          if (!r || cur.q.length > r.q.length) r = cur;
+          if (!cur.partial) break;
+          console.error(`[analyze] part ${c.from ?? 1}: output cut off, salvaged ${cur.q.length} rows (try ${t})`);
+        } catch (e) {
+          lastErr = e;
+          lastText = text;
+          console.error(`[analyze] part ${c.from ?? 1} parse failed (try ${t}):`, e.message, text.slice(0, 150));
+        }
+      }
+      if (!r)
+        throw Object.assign(
+          new Error(`Could not read the paper data (pages ${c.from ?? 1}+: ${lastErr?.message}). Gemini said: ${lastText.slice(0, 120).replace(/\s+/g, " ")}`),
+          { status: 422 },
+        );
+      r.q.forEach((row) => { if (row[8]) row[8] += c.offset; });
+      return r;
     });
-    return Response.json({ title: json.title, q });
-  } catch {
-    return Response.json(
-      {
-        error:
-          "Could not read the paper data. Is this an SSC response-sheet PDF? Please try again.",
-      },
-      { status: 422 },
-    );
+
+    // Merge: overlap se aaye duplicates (section + qNo) me poora wala row rakho.
+    const seen = new Map();
+    for (const r of results)
+      for (const row of r.q) {
+        const k = row[0] + "|" + row[1];
+        const old = seen.get(k);
+        if (!old || score(row) > score(old)) seen.set(k, row);
+      }
+    if (!seen.size)
+      throw Object.assign(
+        new Error(
+          "No questions with chosen/correct answers were found. This looks like a plain question paper, not a response sheet " +
+            "(it needs the green-tick answers and your chosen options). " +
+            `[parts: ${results.map((r, i) => `${i + 1}: ${r.total} rows`).join(", ")}]`,
+        ),
+        { status: 422 },
+      );
+    const title = results.map((r) => r.title).find((t) => t && t.trim()) || "";
+    return Response.json({ title, q: [...seen.values()] });
+  } catch (e) {
+    console.error("[analyze] failed:", e);
+    if (e.status === 422) return Response.json({ error: e.message }, { status: 422 });
+    if (e instanceof SyntaxError || e.message === "empty" || e instanceof TypeError)
+      return Response.json(
+        { error: "Could not read the paper data. Is this an SSC response-sheet PDF? Please try again." },
+        { status: 422 },
+      );
+    return Response.json({ error: e.message, daily: !!e.daily }, { status: e.status || 502 });
   }
 }

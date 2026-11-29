@@ -41,7 +41,7 @@ export default function Uploader({ onSave, existing = [] }) {
         const t = setTimeout(res, ms);
         ctrl.signal.addEventListener("abort", () => { clearTimeout(t); res(); }, { once: true });
       });
-    let attempt = 0;
+    let attempt = 0, unreadable = 0;
     try {
       for (;;) {
         attempt++;
@@ -54,6 +54,7 @@ export default function Uploader({ onSave, existing = [] }) {
           if (!res.ok) {
             const err = new Error(data.error || "Analysis failed");
             err.status = res.status;
+            if (data.daily) err.fatal = true; // daily quota khatam: baar baar retry se kuch nahi hoga
             throw err;
           }
           const title = data.title || file.name.replace(/\.pdf$/i, "");
@@ -81,6 +82,8 @@ export default function Uploader({ onSave, existing = [] }) {
         } catch (e) {
           if (ctrl.signal.aborted || e.name === "AbortError") throw e;
           if (e.fatal || [400, 401, 403, 404].includes(e.status)) throw e;
+          // 422 = paper padha nahi ja saka. Kabhi temporary hota hai, isliye 3 baar try, phir ruk jao.
+          if (e.status === 422 && ++unreadable >= 3) throw e;
           const wait = Math.min(30, attempt * 3); // 3s, 6s, 9s ... max 30s
           patch(id, { status: "working", start: 0, lastError: e.message, waiting: wait });
           await sleep(wait * 1000);
