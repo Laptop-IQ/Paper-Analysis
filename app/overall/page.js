@@ -22,9 +22,26 @@ const topBy = (arr, k, n = 5) =>
     .sort((a, b) => b[k] - a[k])
     .slice(0, n);
 
+// Paper ka year: pehle exam date (dd/mm/yyyy) se, warna title me pehla 20xx.
+const yearOf = (t = "") =>
+  (t.match(/\b\d{1,2}[\/.-]\d{1,2}[\/.-](20\d{2})\b/) || t.match(/\b(20\d{2})\b/) || [])[1] || "Other";
+
+const summarize = (ls) => {
+  const A = aggregate(ls);
+  const t = A.perPaper.reduce(
+    (a, p) => ({ c: a.c + p.c, w: a.w + p.w, q: a.q + p.total, score: a.score + p.score, max: a.max + p.max }),
+    { c: 0, w: 0, q: 0, score: 0, max: 0 },
+  );
+  return { n: ls.length, avg: ls.length ? t.score / ls.length : 0, max: ls.length ? t.max / ls.length : 0, acc: pct(t.c, t.c + t.w), att: pct(t.c + t.w, t.q), pc: pct(t.score, t.max) };
+};
+
 export default function Overall() {
   const router = useRouter();
-  const { list } = usePapers();
+  const { list: allPapers } = usePapers();
+  const [grp, setGrp] = useState("all");
+  const years = [...new Set(allPapers.map((p) => yearOf(p.title)))].sort();
+  const cur = years.includes(grp) ? grp : "all"; // deleted group par "All" pe wapas
+  const list = cur === "all" ? allPapers : allPapers.filter((p) => yearOf(p.title) === cur);
   const [showPlan, setShowPlan] = useState(false); // default: hidden
   const [showPapers, setShowPapers] = useState(false); // default: hidden
   const A = aggregate(list),
@@ -123,13 +140,58 @@ export default function Overall() {
       <h1 className="font-serif text-3xl font-semibold tracking-tight">
         Overall analysis{" "}
         <span className="text-stone-400">
-          ({n} paper{n > 1 ? "s" : ""})
+          ({n} paper{n > 1 ? "s" : ""}{cur !== "all" ? `, ${cur}` : ""})
         </span>
       </h1>
       <p className="mt-1 text-sm text-stone-500">
         All your papers combined. Click any row to see those questions from
         every paper.
       </p>
+
+      {years.length > 1 && (
+        <>
+          <div className="mt-5 flex flex-wrap gap-2" role="tablist" aria-label="Group papers by year">
+            {[["all", `All (${allPapers.length})`], ...years.map((y) => [y, `Papers ${y} (${allPapers.filter((p) => yearOf(p.title) === y).length})`])].map(([k, label]) => (
+              <button
+                key={k}
+                type="button"
+                role="tab"
+                aria-selected={cur === k}
+                onClick={() => setGrp(k)}
+                className={`rounded-full px-3.5 py-1.5 text-sm font-medium ring-1 ring-inset transition ${cur === k ? "bg-stone-900 text-white ring-stone-900" : "bg-white text-stone-700 ring-stone-300 hover:bg-stone-100"}`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {cur === "all" && (
+            <Card className="mt-4 overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="border-b border-stone-200 bg-stone-50/70 text-[11px] uppercase tracking-[0.08em] text-stone-500">
+                  <tr>
+                    <th className="p-3">Year</th><th className="p-3">Papers</th><th className="p-3">Avg score</th>
+                    <th className="p-3">Accuracy</th><th className="p-3">Attempt rate</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {years.map((y) => {
+                    const g = summarize(allPapers.filter((p) => yearOf(p.title) === y));
+                    return (
+                      <tr key={y} onClick={() => setGrp(y)} className="cursor-pointer border-t border-stone-100 hover:bg-teal-50/60">
+                        <td className="p-3 font-medium">{y}</td>
+                        <td className="p-3">{g.n}</td>
+                        <td className="p-3"><span className="font-semibold">{g.avg.toFixed(1)}/{Math.round(g.max)}</span> <Chip tone={toneFor(g.pc)}>{g.pc}%</Chip></td>
+                        <td className="p-3">{g.acc}%</td>
+                        <td className="p-3">{g.att}%</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </Card>
+          )}
+        </>
+      )}
 
       <div className="mt-6 grid grid-cols-2 gap-4 sm:grid-cols-4">
         <Stat

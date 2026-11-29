@@ -3,6 +3,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useBookmarks, validBookmarkCount } from "../lib/useBookmarks";
 import { usePapers } from "../lib/usePapers";
+import Backup from "./Backup";
 
 // "indigo" is the brand accent (deep teal); the key name is kept for compatibility.
 export const TONE = {
@@ -92,6 +93,7 @@ export function Shell({ children }) {
           PaperLab · Papers, notes and bookmarks are stored in this browser
           only.
         </p>
+        <Backup />
       </footer>
     </div>
   );
