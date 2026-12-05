@@ -5,6 +5,7 @@ const nextConfig: NextConfig = {
   experimental: {
     agentFeedback: true,
   },
+  serverExternalPackages: ["msedge-tts", "ws"],
   cacheComponents: true,
   partialPrefetching: true,
   turbopack: {

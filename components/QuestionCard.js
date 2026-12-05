@@ -6,6 +6,8 @@ import { useBookmarks, bmKey } from "../lib/useBookmarks";
 import { useExplain } from "../lib/useExplain";
 import { useQImage } from "../lib/useQImage";
 import { extractFigure } from "../lib/pdfFigure";
+import ListenButton from "./ListenButton";
+import ConceptVisual from "./ConceptVisual";
 
 export default function QuestionCard({
   r,
@@ -96,6 +98,7 @@ export default function QuestionCard({
               {STATUS[r.st].label}
             </span>
           )}
+          <ListenButton text={text} opts={opts} correct={r.correct} reveal={reveal} />
           <button
             onClick={() => toggle(k)}
             aria-label={saved ? "Remove from revision" : "Save for revision"}
@@ -296,6 +299,7 @@ export default function QuestionCard({
             <div className="rounded-xl border border-teal-200 bg-teal-50/50 p-4">
               <div className="flex items-center gap-2 text-xs">
                 <span className="font-semibold text-teal-800">Explanation</span>
+                {ex.text && <ListenButton text={ex.text} plain />}
                 <div className="ml-auto inline-flex overflow-hidden rounded-lg border border-stone-200 bg-white">
                   {[
                     ["en", "English"],
@@ -342,6 +346,7 @@ export default function QuestionCard({
                   key.
                 </p>
               )}
+              {ex.text && <ConceptVisual id={k} r={r} lang={ex.lang} image={qi.image} />}
             </div>
           )}
         </div>
