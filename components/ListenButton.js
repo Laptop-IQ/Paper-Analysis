@@ -26,16 +26,21 @@ const aiAudio = (text, voice) => {
   }
   return aiCache.get(k);
 };
-// Same language ke paas-paas tukde ek saath bhejo: kam requests, zyada natural flow.
-const groupParts = (parts) => {
+// Same language ke paas-paas tukde ek saath bhejo. Pehla tukda chhota (audio jaldi shuru ho),
+// baaki bade (kam requests, beech me gap nahi).
+const groupParts = (parts, max = 450, first = 170) => {
   const out = [];
   parts.forEach((p) => {
     const last = out[out.length - 1];
-    if (last && last.lang === p.lang && last.t.length + p.t.length < 700) last.t += " " + p.t;
+    const cap = out.length === 1 ? first : max;
+    if (last && last.lang === p.lang && last.t.length + p.t.length + 1 <= cap) last.t += " " + p.t;
     else out.push({ ...p });
   });
   return out;
 };
+// AI voice: agar text me kahin bhi Hindi hai to poora ek hi (Hindi) voice me padho. Hindi neural voice
+// English words bhi theek bolti hai, aur voice/language badalne se jo naya request + 4-5 sec ka gap aata tha wo nahi aata.
+const oneVoice = (parts) => (parts.some((p) => p.lang === "hi") ? parts.map((p) => ({ ...p, lang: "hi" })) : parts);
 
 // Settings (voice, engine, speed) sab cards me same: localStorage + event se sync.
 const DEFAULTS = { rate: 0.95, engine: "ai", pref: { hi: "", en: "" }, aiPref: { hi: AI_VOICES.hi[0][0], en: AI_VOICES.en[0][0] } };
@@ -95,10 +100,15 @@ const clean = (t, hi) =>
     .trim();
 
 // Poore sentences ek saath (beech me atkna kam), bahut lambe ho to hi todo.
+// List number ("1. text") aur decimal ("3.5") par sentence nahi tootna chahiye, warna "1." akela tukda ban jata hai.
+const DOT = "\u0001";
 const pieces = (text) =>
-  (text.match(/[^.!?।\n]+[.!?।]?/g) || [])
+  (text
+    .replace(/(^|\n)\s*\(?(\d{1,2})[.)]\s+/g, "$1$2, ")
+    .replace(/(\d)\.(?=\d)/g, "$1" + DOT)
+    .match(/[^.!?।\n]+[.!?।]?/g) || [])
     .flatMap((s) => (s.length > 200 ? s.match(/.{1,200}(\s|$)/g) || [s] : [s]))
-    .map((s) => s.trim())
+    .map((s) => s.replaceAll(DOT, ".").trim())
     .filter(Boolean);
 
 // Explanation me markdown (**, #, bullets) aur symbols ko bolne layak banao.
@@ -109,30 +119,36 @@ const stripMd = (t) =>
     .replace(/^\s*[-•]\s+/gm, "")
     .replace(/→|=>/g, " gives ")
     .replace(/\s*=\s*/g, " equals ")
-    .replace(/\s+/g, " ");
+    .replace(/[ \t]+/g, " "); // newline rakho: pieces() list ke "1." markers pehchanne ke liye inhi par depend karta hai
+
+// Sirf number/symbol wala tukda apni language nahi rakhta: agle (ya pichle) tukde ki language le leta hai.
+const langOf = (p) => (hasHi(p) ? "hi" : /[A-Za-z]/.test(p) ? "en" : "inherit");
+const settle = (out) => {
+  for (let i = out.length - 1; i >= 0; i--) {
+    if (out[i].lang !== "inherit") continue;
+    const nb = out.slice(i + 1).find((x) => x.lang !== "inherit") || out.slice(0, i).reverse().find((x) => x.lang !== "inherit");
+    out[i].lang = nb ? nb.lang : "en";
+  }
+  return out;
+};
 
 function script({ text, opts, correct, reveal, plain }) {
   if (plain) {
-    const out = [];
-    pieces(stripMd(text)).forEach((p) => {
-      const h = hasHi(p);
-      out.push({ t: clean(p, h), lang: h ? "hi" : "en" });
-    });
-    return out;
+    return settle(pieces(stripMd(text)).map((p) => ({ t: clean(p, hasHi(p)), lang: langOf(p) })));
   }
   const hi = hasHi(text) || (opts || []).some(hasHi);
   const out = [];
-  const push = (t, h) => t && out.push({ t, lang: h ? "hi" : "en" });
   const add = (prefix, t) =>
     pieces(t).forEach((p, i) => {
       const h = hasHi(p);
-      push((i === 0 && prefix ? prefix + " " : "") + clean(p, h), h || (i === 0 && !!prefix && hasHi(prefix)));
+      const lang = h || (i === 0 && !!prefix && hasHi(prefix)) ? "hi" : langOf(p);
+      out.push({ t: (i === 0 && prefix ? prefix + " " : "") + clean(p, h), lang });
     });
   add(hi ? "प्रश्न।" : "Question.", text);
   (opts || []).forEach((o, i) => add(hi ? `विकल्प ${i + 1}।` : `Option ${i + 1}.`, String(o)));
   if (reveal && correct)
     add(hi ? `सही उत्तर विकल्प ${correct} है।` : `The correct answer is option ${correct}.`, String(opts?.[correct - 1] || ""));
-  return out;
+  return settle(out);
 }
 
 export default function ListenButton({ text, opts, correct, reveal, plain }) {
@@ -181,9 +197,20 @@ export default function ListenButton({ text, opts, correct, reveal, plain }) {
     if (active?.owner === me.current) active = null;
   };
 
-  const playUrl = (url, r) =>
+  // Audio element pehle se load (preload) hota hai, isliye tukde ke beech lagbhag koi gap nahi.
+  const loadEl = (url) =>
+    new Promise((res) => {
+      const a = new Audio();
+      a.preload = "auto";
+      const t = setTimeout(() => res(a), 4000);
+      const ok = () => { clearTimeout(t); res(a); };
+      a.addEventListener("canplaythrough", ok, { once: true });
+      a.addEventListener("error", ok, { once: true });
+      a.src = url;
+      a.load();
+    });
+  const playEl = (audio, r) =>
     new Promise((done) => {
-      const audio = new Audio(url);
       audio.playbackRate = r;
       cur.current = { audio, done };
       audio.onended = () => { cur.current = null; done(); };
@@ -221,26 +248,38 @@ export default function ListenButton({ text, opts, correct, reveal, plain }) {
     setNote("");
     setOn(true);
     const parts = script({ text, opts, correct, reveal, plain });
-    if (eng === "device") return speakDevice(parts, id, r, p);
-    // Human-like AI voice
-    const groups = groupParts(parts);
-    const get = (g) => aiAudio(g.t, ap[g.lang]);
-    let nextP = get(groups[0]);
-    nextP.catch(() => {});
+    if (eng === "device") return speakDevice(groupParts(parts, 250, 250), id, r, p);
+    // Human-like AI voice: agle 3 tukde ek saath (parallel) mangwao aur audio element pehle se load rakho.
+    const groups = groupParts(oneVoice(parts));
+    const AHEAD = 3;
+    const urls = [];
+    const els = [];
+    const ensure = (i) => {
+      if (i < groups.length && !urls[i]) {
+        urls[i] = aiAudio(groups[i].t, ap[groups[i].lang]);
+        urls[i].catch(() => {});
+      }
+      return urls[i];
+    };
+    const prep = (i) => {
+      if (!els[i]) { els[i] = ensure(i).then(loadEl); els[i].catch(() => {}); }
+      return els[i];
+    };
+    for (let i = 0; i < AHEAD; i++) ensure(i);
     setLoading(true);
     for (let i = 0; i < groups.length; i++) {
-      let url;
       try {
-        url = await nextP;
+        ensure(i + AHEAD);
+        const audio = await prep(i);
         if (id !== ticket) return;
         setLoading(false);
-        if (i + 1 < groups.length) { nextP = get(groups[i + 1]); nextP.catch(() => {}); }
-        await playUrl(url, r);
+        if (i + 1 < groups.length) prep(i + 1); // agla tukda chalte-chalte load ho jaye
+        await playEl(audio, r);
       } catch {
         if (id !== ticket) return;
         setLoading(false);
         setNote("Human voice unavailable (check internet). Using device voice.");
-        return speakDevice(groups.slice(i), id, r, p);
+        return speakDevice(groups.slice(i), id, r, p); // jahan fail hua wahin se device voice
       }
       if (id !== ticket) return;
     }

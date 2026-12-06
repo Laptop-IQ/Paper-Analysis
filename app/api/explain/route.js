@@ -17,7 +17,8 @@ Write the explanation in ${hindi ? "simple Hindi (Devanagari). Keep numbers, equ
 1. Why the correct option is right: give the step-by-step working or reasoning.
 2. ${d.chosen && d.chosen !== d.correct ? "Why the student's chosen option is wrong." : "Why the other options are wrong (briefly)."}
 3. One short trick or tip to remember for this topic.
-Treat the official answer key as correct. Keep it concise (under 180 words). Use \\n for line breaks and plain text only, no markdown.
+ACCURACY RULES (very important): Treat the official answer key as correct. State only facts you are certain about. Never invent dates, names, numbers or connections. When you explain a wrong option that is a person, event, place or term, say only what it is genuinely known for; never attach it to the topic of the question unless it truly belongs there. If you are not sure about a wrong option, just say it does not match the correct answer instead of guessing details.
+Keep it concise (under 180 words). Use \\n for line breaks and plain text only, no markdown.
 
 Return ONLY valid JSON, with no extra text: {"explanation":"..."}`;
 
@@ -41,7 +42,8 @@ export async function POST(req) {
 
   let text;
   try {
-    text = await askGemini(parts, { light: true });
+    // Facts (history, GK) me chhota "lite" model galti karta hai, isliye main model; quota bachana ho to .env.local me GEMINI_EXPLAIN_LIGHT=1.
+    text = await askGemini(parts, { light: process.env.GEMINI_EXPLAIN_LIGHT === "1" });
   } catch (e) {
     return Response.json({ error: e.message }, { status: e.status || 502 });
   }

@@ -4,6 +4,8 @@ import Link from "next/link";
 import { STATUS, qHref } from "../lib/analysis";
 import { useBookmarks, bmKey } from "../lib/useBookmarks";
 import { useExplain } from "../lib/useExplain";
+import { useTopicNotes } from "../lib/useTopicNotes";
+import TopicNotes, { topicSpeech } from "./TopicNotes";
 import { useQImage } from "../lib/useQImage";
 import { extractFigure } from "../lib/pdfFigure";
 import ListenButton from "./ListenButton";
@@ -41,6 +43,10 @@ export default function QuestionCard({
     }
   };
   const ex = useExplain(k, r, lang === "hi" ? "hi" : "en", qi.image);
+  const [view, setView] = useState("q"); // "q" = is question ka explanation, "topic" = poora topic (what/when/why/tips)
+  const tn = useTopicNotes(k, r, ex.lang, ex.open && view === "topic");
+  const topic = view === "topic";
+  const cur = topic ? tn : ex;
 
   return (
     <article
@@ -299,7 +305,7 @@ export default function QuestionCard({
             <div className="rounded-xl border border-teal-200 bg-teal-50/50 p-4">
               <div className="flex items-center gap-2 text-xs">
                 <span className="font-semibold text-teal-800">Explanation</span>
-                {ex.text && <ListenButton text={ex.text} plain />}
+                {topic ? tn.notes && <ListenButton text={topicSpeech(tn.notes)} plain /> : ex.text && <ListenButton text={ex.text} plain />}
                 <div className="ml-auto inline-flex overflow-hidden rounded-lg border border-stone-200 bg-white">
                   {[
                     ["en", "English"],
@@ -322,31 +328,50 @@ export default function QuestionCard({
                   ×
                 </button>
               </div>
-              {ex.busy && (
+              <div className="mt-2 flex flex-wrap gap-1.5 text-xs">
+                {[
+                  ["q", "💡 This question"],
+                  ["topic", "📚 Full topic: what · when · why · shortcut tips"],
+                ].map(([k2, label]) => (
+                  <button
+                    key={k2}
+                    type="button"
+                    onClick={() => setView(k2)}
+                    className={`rounded-full px-3 py-1 font-medium ring-1 ring-inset ${view === k2 ? "bg-teal-600 text-white ring-teal-600" : "bg-white text-teal-800 ring-teal-700/25 hover:bg-teal-50"}`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {cur.busy && (
                 <p className="mt-3 text-sm text-teal-700">
-                  Preparing the explanation…
+                  {topic ? "Preparing the full topic notes… (10-30 seconds)" : "Preparing the explanation…"}
                 </p>
               )}
-              {ex.error && (
+              {cur.error && (
                 <p className="mt-3 text-sm text-rose-600">
-                  {ex.error}{" "}
-                  <button onClick={ex.retry} className="font-medium underline">
+                  {cur.error}{" "}
+                  <button onClick={cur.retry} className="font-medium underline">
                     Retry
                   </button>
                 </p>
               )}
-              {ex.text && (
+              {!topic && ex.text && (
                 <p className="mt-3 whitespace-pre-line text-sm leading-7 text-stone-800">
                   {ex.text}
                 </p>
               )}
-              {ex.text && (
+              {topic && tn.notes && <TopicNotes notes={tn.notes} />}
+              {((!topic && ex.text) || (topic && tn.notes)) && (
                 <p className="mt-2 text-[11px] text-stone-400">
                   AI-generated. If it disagrees with the answer key, trust the
-                  key.
+                  key. Found something wrong?{" "}
+                  <button onClick={cur.retry} className="underline hover:text-stone-600">
+                    Regenerate
+                  </button>
                 </p>
               )}
-              {ex.text && <ConceptVisual id={k} r={r} lang={ex.lang} image={qi.image} />}
+              {!topic && ex.text && <ConceptVisual id={k} r={r} lang={ex.lang} image={qi.image} />}
             </div>
           )}
         </div>
