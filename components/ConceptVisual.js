@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import ListenButton from "./ListenButton";
+import { Icon } from "./Icons";
 
 // Concept samajhne ke liye: AI diagram.
 const CACHE = "visualCache";
@@ -16,7 +17,7 @@ const writeC = (k, v) => {
 const src = (svg) => "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
 
 const TABS = [
-  ["diagram", "🖼 Diagram"],
+  ["diagram", "Diagram", Icon.Diagram],
 ];
 
 export default function ConceptVisual({ id, r, lang, image }) {
@@ -47,25 +48,25 @@ export default function ConceptVisual({ id, r, lang, image }) {
   const cur = st[tab] || {};
   const slides = cur.slides || [];
   const slide = slides[Math.min(i, slides.length - 1)];
-  const btn = "rounded-lg px-2.5 py-1.5 text-xs font-medium ring-1 ring-inset";
+  const btn = "rounded-full px-3 py-1.5 text-xs font-semibold ring-1 ring-inset";
 
   return (
     <div className="mt-3 border-t border-teal-100 pt-3">
-      <p className="mb-2 text-xs font-semibold text-teal-800">Understand the concept visually</p>
+      <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-teal-800/80">Understand the concept visually</p>
       <div className="flex flex-wrap gap-2">
-        {TABS.map(([k, label]) => (
+        {TABS.map(([k, label, Ico]) => (
           <button key={k} type="button" onClick={() => (tab === k ? setTab("") : load(k))}
-            className={`${btn} ${tab === k ? "bg-teal-600 text-white ring-teal-600" : "bg-white text-teal-800 ring-teal-700/25 hover:bg-teal-50"}`}>
-            {label}
+            className={`${btn} inline-flex items-center gap-1.5 ${tab === k ? "bg-teal-700 text-white ring-teal-700" : "bg-white text-teal-800 ring-teal-700/25 hover:bg-teal-50"}`}>
+            <Ico size={14} />{label}
           </button>
         ))}
       </div>
 
-      {tab && cur.busy && <p className="mt-3 text-sm text-teal-700">Drawing it for you… (10-40 seconds)</p>}
+      {tab && cur.busy && <p className="mt-3 inline-flex items-center gap-2 text-sm text-teal-700"><Icon.Spinner size={14} className="animate-spin" /> Drawing it for you… (10-40 seconds)</p>}
       {tab && cur.error && (
         <p className="mt-3 text-sm text-rose-600">
           {cur.error}{" "}
-          <button onClick={() => load(tab, true)} className="font-medium underline">Retry</button>
+          <button onClick={() => load(tab, true)} className="inline-flex items-center gap-1 font-medium underline"><Icon.Refresh size={12} />Retry</button>
         </p>
       )}
 
@@ -82,13 +83,13 @@ export default function ConceptVisual({ id, r, lang, image }) {
           </div>
           {slides.length > 1 && (
             <div className="mt-2 flex items-center gap-2 text-xs">
-              <button disabled={i === 0} onClick={() => setI(i - 1)} className="rounded-md px-2 py-1 ring-1 ring-stone-200 disabled:opacity-40">← Back</button>
+              <button disabled={i === 0} onClick={() => setI(i - 1)} className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 font-medium ring-1 ring-stone-200 hover:bg-stone-50 disabled:opacity-40"><Icon.ChevronLeft size={14} />Back</button>
               <span className="text-stone-500">{i + 1} / {slides.length}</span>
-              <button disabled={i >= slides.length - 1} onClick={() => setI(i + 1)} className="rounded-md bg-stone-900 px-2 py-1 text-white disabled:opacity-40">Next →</button>
-              <button onClick={() => load(tab, true)} className="ml-auto text-stone-400 underline">Redraw</button>
+              <button disabled={i >= slides.length - 1} onClick={() => setI(i + 1)} className="inline-flex items-center gap-1 rounded-lg bg-stone-900 px-2.5 py-1.5 font-medium text-white hover:bg-stone-800 disabled:opacity-40">Next<Icon.ChevronRight size={14} /></button>
+              <button onClick={() => load(tab, true)} className="ml-auto inline-flex items-center gap-1 text-stone-500 hover:text-stone-800"><Icon.Refresh size={12} />Redraw</button>
             </div>
           )}
-          {slides.length === 1 && <button onClick={() => load(tab, true)} className="mt-1 text-[11px] text-stone-400 underline">Redraw</button>}
+          {slides.length === 1 && <button onClick={() => load(tab, true)} className="mt-1 inline-flex items-center gap-1 text-[11px] text-stone-500 hover:text-stone-800"><Icon.Refresh size={11} />Redraw</button>}
           <p className="mt-1 text-[11px] text-stone-400">AI-drawn. If it disagrees with the answer key, trust the key.</p>
         </div>
       )}

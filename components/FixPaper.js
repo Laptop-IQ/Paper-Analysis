@@ -1,6 +1,7 @@
 "use client";
 import { useRef, useState } from "react";
 import { fixPaper, MIN_Q } from "../lib/extract";
+import { Icon } from "./Icons";
 
 // Adhoore paper (100 se kam questions) ke liye: sirf missing questions dobara nikaalta hai.
 export default function FixPaper({ raw, onFixed }) {
@@ -34,7 +35,7 @@ export default function FixPaper({ raw, onFixed }) {
           <button onClick={go} className="ml-auto rounded-lg bg-amber-500 px-2.5 py-1 font-semibold text-white hover:bg-amber-600">Fix missing questions</button>
         )}
       </div>
-      {(st.msg || st.err) && <p className={`mt-1.5 ${st.err ? "text-rose-700" : "text-amber-800"}`}>{st.busy ? "⏳ " : ""}{st.err || st.msg}</p>}
+      {(st.msg || st.err) && <p className={`mt-1.5 ${st.err ? "text-rose-700" : "text-amber-800"}`}>{st.busy && <Icon.Spinner size={12} className="mr-1 inline animate-spin align-[-2px]" />}{st.err || st.msg}</p>}
     </div>
   );
 }

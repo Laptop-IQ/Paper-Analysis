@@ -10,6 +10,7 @@ import { useHindi } from "../../lib/useHindi";
 import { toRows, qHref } from "../../lib/analysis";
 import { Shell, Card, Skeleton } from "../../components/ui";
 import QuestionCard from "../../components/QuestionCard";
+import { Icon } from "../../components/Icons";
 
 function View() {
   const sp = useSearchParams();
@@ -30,7 +31,7 @@ function View() {
           href="/"
           className="mt-3 inline-block font-medium text-teal-700 hover:underline"
         >
-          ← Back to all papers
+          <Icon.ArrowLeft size={14} className="mr-1 inline align-[-2px]" />Back to all papers
         </Link>
       </Card>
     );
@@ -156,7 +157,7 @@ function List({ paper, rows, section, topic, concept, st, mode0 }) {
         href={pid === "all" ? "/overall" : `/paper?id=${pid}`}
         className="text-sm font-medium text-teal-700 hover:underline"
       >
-        ← Back to analysis
+        <Icon.ArrowLeft size={14} className="mr-1 inline align-[-2px]" />Back to analysis
       </Link>
       <h1 className="mt-2 font-serif text-3xl font-semibold tracking-tight">
         {title}
@@ -300,7 +301,7 @@ function List({ paper, rows, section, topic, concept, st, mode0 }) {
           aria-pressed={figOnly}
           className={`mt-3 rounded-md px-3 py-1.5 text-sm font-medium ${figOnly ? "bg-amber-500 text-white" : "bg-amber-50 text-amber-800 ring-1 ring-amber-300 hover:bg-amber-100"}`}
         >
-          🖼 Image / Diagram wale questions{" "}
+          <Icon.Image size={15} className="mr-1.5 inline align-[-3px]" />Image / Diagram wale questions{" "}
           <span className={figOnly ? "text-white/80" : "text-amber-600"}>
             {figCount}
           </span>
@@ -313,8 +314,8 @@ function List({ paper, rows, section, topic, concept, st, mode0 }) {
           className="ml-2 mt-3 rounded-md bg-teal-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-teal-800 disabled:opacity-60"
         >
           {bulk && bulk.done < bulk.total
-            ? `AI figures nikal raha hai… ${bulk.done}/${bulk.total}`
-            : "✨ Sab figures PDF se AI se nikalo"}
+            ? `Figures nikal raha hai… ${bulk.done}/${bulk.total}`
+            : "Sab figures PDF se nikalo"}
         </button>
       )}
       {bulk && bulk.done === bulk.total && (

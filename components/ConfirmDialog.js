@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef } from "react";
+import { Icon } from "./Icons";
 
 // Accessible confirm modal: Esc / backdrop se cancel, Tab modal ke andar hi ghoomta hai, focus safe button par.
 export default function ConfirmDialog({
@@ -49,10 +50,10 @@ export default function ConfirmDialog({
       >
         <div className="flex items-start gap-3">
           <span
-            className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-rose-50 text-lg text-rose-600"
+            className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-rose-50 text-rose-600"
             aria-hidden
           >
-            🗑
+            <Icon.Trash size={20} />
           </span>
           <div className="min-w-0">
             <h2 id="cd-title" className="font-serif text-xl font-semibold">

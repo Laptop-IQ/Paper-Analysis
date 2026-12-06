@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { buildPaper } from "../lib/buildPaper";
 import { savePdf } from "../lib/pdfStore";
 import { MIN_Q, WANT_PARTS, mergeParts, mergeRows, planRedo, fetchPartApi } from "../lib/extract";
+import { Icon } from "./Icons";
 
 const MAX = 14 * 1024 * 1024;
 const STEPS = ["Upload", "Extract", "Match answers", "Analyse"];
@@ -288,7 +289,7 @@ export default function Uploader({ onSave, existing = [] }) {
                     </div>
                     {i.status === "queued" && <button onClick={() => remove(i)} className={ghost}>Remove</button>}
                     {i.status === "working" && <button onClick={() => remove(i)} className={ghost}>Cancel</button>}
-                    {i.status === "done" && <Link href={`/paper?id=${i.paperId}`} className="rounded-md bg-teal-400 px-3 py-1.5 text-xs font-semibold text-stone-950 hover:bg-teal-300">Open analysis →</Link>}
+                    {i.status === "done" && <Link href={`/paper?id=${i.paperId}`} className="rounded-md bg-teal-400 px-3 py-1.5 text-xs font-semibold text-stone-950 hover:bg-teal-300">Open analysis<Icon.ArrowRight size={13} className="ml-1 inline align-[-2px]" /></Link>}
                     {i.status === "error" && (
                       <div className="flex gap-2">
                         {!fatal && <button onClick={() => retry(i)} className={ghost}>Retry</button>}
@@ -334,7 +335,7 @@ export default function Uploader({ onSave, existing = [] }) {
         {!working && items.length > 0 && (
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs">
             <button onClick={() => setItems((l) => l.filter((i) => i.status === "queued" || i.status === "working"))} className="text-stone-400 hover:text-white">Clear list</button>
-            {doneCount > 1 && <Link href="/overall" className="font-semibold text-teal-300 hover:underline">{doneCount} papers added. View overall analysis →</Link>}
+            {doneCount > 1 && <Link href="/overall" className="font-semibold text-teal-300 hover:underline">{doneCount} papers added. View overall analysis<Icon.ArrowRight size={14} className="ml-1 inline align-[-2px]" /></Link>}
           </div>
         )}
 

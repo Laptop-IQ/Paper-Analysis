@@ -5,6 +5,7 @@ import { usePapers } from "../../lib/usePapers";
 import { aggregate, qHref } from "../../lib/analysis";
 import { Shell, Card, Stat, Chip, pct, toneFor } from "../../components/ui";
 import TopicLesson from "../../components/TopicLesson";
+import { Icon } from "../../components/Icons";
 
 const K = "studyPlanSettings";
 const num = (v, lo, hi) =>
@@ -207,7 +208,7 @@ export default function Plan() {
             href="/"
             className="font-semibold text-teal-700 hover:underline"
           >
-            PDF upload karo →
+            PDF upload karo<Icon.ArrowRight size={14} className="ml-1 inline align-[-2px]" />
           </Link>
         </Card>
       ) : (

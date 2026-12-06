@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { Icon, Eq } from "./Icons";
 
 // Question + options ko awaaz me padh kar sunata hai (browser ka built-in text-to-speech, free).
 // Natural lagne ke liye: sabse achhi (Natural / Neural / Google / Enhanced) voice khud chunta hai,
@@ -15,12 +16,19 @@ const AI_VOICES = {
 };
 const aiKey = (l) => `aiVoice-${l}`;
 const aiCache = new Map(); // "voice|text" -> Promise<blob url>
+const fetchTts = async (text, voice) => {
+  const r = await fetch("/api/tts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, voice }) });
+  if (!r.ok) {
+    const d = await r.json().catch(() => ({}));
+    throw new Error(d.error || `tts ${r.status}`);
+  }
+  return URL.createObjectURL(await r.blob());
+};
 const aiAudio = (text, voice) => {
   const k = voice + "|" + text;
   if (!aiCache.has(k)) {
-    const p = fetch("/api/tts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, voice }) })
-      .then((r) => { if (!r.ok) throw new Error("tts " + r.status); return r.blob(); })
-      .then((b) => URL.createObjectURL(b));
+    // ek baar apne-aap dobara koshish (temporary network/service error ke liye)
+    const p = fetchTts(text, voice).catch(() => new Promise((r) => setTimeout(r, 600)).then(() => fetchTts(text, voice)));
     p.catch(() => aiCache.delete(k));
     aiCache.set(k, p);
   }
@@ -162,6 +170,16 @@ export default function ListenButton({ text, opts, correct, reveal, plain }) {
   const mine = useRef(0);
   const me = useRef({}); // is card ki pehchaan
   const supported = typeof window !== "undefined" && "speechSynthesis" in window;
+  const box = useRef(null);
+
+  useEffect(() => {
+    if (!menu) return;
+    const off = (e) => { if (box.current && !box.current.contains(e.target)) setMenu(false); };
+    const esc = (e) => { if (e.key === "Escape") setMenu(false); };
+    document.addEventListener("mousedown", off);
+    document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("mousedown", off); document.removeEventListener("keydown", esc); };
+  }, [menu]);
 
   useEffect(() => {
     if (!supported) return;
@@ -228,7 +246,7 @@ export default function ListenButton({ text, opts, correct, reveal, plain }) {
       u.lang = parts[i].lang === "hi" ? "hi-IN" : "en-IN";
       const v = pick(parts[i].lang, p);
       if (v) { u.voice = v; u.lang = v.lang; }
-      else if (parts[i].lang === "hi" && !warned) { warned = true; setNote("Hindi voice not installed on this device."); }
+      else if (parts[i].lang === "hi" && !warned) { warned = true; setNote((n) => (n ? n + " " : "") + "Hindi voice is not installed on this device either."); }
       u.rate = r;
       u.pitch = 1;
       u.onend = () => next(i + 1);
@@ -251,7 +269,6 @@ export default function ListenButton({ text, opts, correct, reveal, plain }) {
     if (eng === "device") return speakDevice(groupParts(parts, 250, 250), id, r, p);
     // Human-like AI voice: agle 3 tukde ek saath (parallel) mangwao aur audio element pehle se load rakho.
     const groups = groupParts(oneVoice(parts));
-    const AHEAD = 3;
     const urls = [];
     const els = [];
     const ensure = (i) => {
@@ -265,20 +282,21 @@ export default function ListenButton({ text, opts, correct, reveal, plain }) {
       if (!els[i]) { els[i] = ensure(i).then(loadEl); els[i].catch(() => {}); }
       return els[i];
     };
-    for (let i = 0; i < AHEAD; i++) ensure(i);
+    ensure(0); // pehle sirf pehla tukda (service par ek saath bahut requests na jayein)
     setLoading(true);
     for (let i = 0; i < groups.length; i++) {
       try {
-        ensure(i + AHEAD);
         const audio = await prep(i);
         if (id !== ticket) return;
         setLoading(false);
+        ensure(i + 1); ensure(i + 2); // agle 2 tukde parallel mangwao
         if (i + 1 < groups.length) prep(i + 1); // agla tukda chalte-chalte load ho jaye
         await playEl(audio, r);
-      } catch {
+      } catch (e) {
         if (id !== ticket) return;
         setLoading(false);
-        setNote("Human voice unavailable (check internet). Using device voice.");
+        const why = e?.message && !/^(audio|blocked)$/.test(e.message) ? ` (${e.message})` : e?.message === "blocked" ? " (browser blocked autoplay: tap Listen again)" : "";
+        setNote(`Human voice failed${why}. Trying device voice.`);
         return speakDevice(groups.slice(i), id, r, p); // jahan fail hua wahin se device voice
       }
       if (id !== ticket) return;
@@ -310,32 +328,48 @@ export default function ListenButton({ text, opts, correct, reveal, plain }) {
   };
 
   const all = voices.length ? voices : [];
-  const sel = "max-w-[15rem] rounded-md border border-stone-200 bg-white px-1.5 py-1 text-xs text-stone-700";
+  const sel = "mt-1 w-full rounded-lg border border-stone-200 bg-white px-2 py-1.5 text-xs text-stone-700 outline-none focus:border-teal-500";
+  const seg = "border-l border-stone-200 text-stone-600 hover:bg-stone-100 hover:text-stone-900";
   return (
-    <span className="relative inline-flex items-center gap-1">
-      <button
-        type="button"
-        onClick={() => (on ? stop() : play())}
-        aria-label={on ? "Stop reading" : "Read this question aloud"}
-        className={`rounded-md px-2 py-0.5 font-medium ring-1 ring-inset ${on ? "bg-teal-600 text-white ring-teal-600" : "bg-white text-teal-800 ring-teal-700/25 hover:bg-teal-50"}`}
-      >
-        {loading ? "⏳ Loading…" : on ? "⏹ Stop" : "🔊 Listen"}
-      </button>
-      <button type="button" onClick={cycle} aria-label="Change reading speed" title="Reading speed"
-        className="rounded-md px-1.5 py-0.5 text-stone-500 ring-1 ring-inset ring-stone-200 hover:bg-stone-100">
-        {rate}×
-      </button>
-      <button type="button" onClick={() => setMenu((m) => !m)} aria-label="Choose voice" title="Choose a more natural voice"
-        className="rounded-md px-1.5 py-0.5 text-stone-500 ring-1 ring-inset ring-stone-200 hover:bg-stone-100">
-        🎙
-      </button>
-      {note && <span className="text-[11px] text-amber-700">{note}</span>}
+    <span ref={box} className="relative inline-flex items-center gap-2">
+      <span className="inline-flex items-stretch overflow-hidden rounded-full bg-white text-xs shadow-xs ring-1 ring-inset ring-stone-300/80">
+        <button
+          type="button"
+          onClick={() => (on ? stop() : play())}
+          aria-label={on ? "Stop reading" : "Read aloud"}
+          aria-pressed={on}
+          className={`flex items-center gap-1.5 py-1.5 pl-2.5 pr-3 font-semibold ${on ? "bg-teal-700 text-white hover:bg-teal-800" : "text-teal-800 hover:bg-teal-50"}`}
+        >
+          {loading ? <Icon.Spinner size={14} className="animate-spin" /> : on ? <Eq /> : <Icon.Volume size={14} />}
+          {loading ? "Loading" : on ? "Stop" : "Listen"}
+        </button>
+        <button type="button" onClick={cycle} aria-label={`Reading speed ${rate}x. Tap to change`} title="Reading speed"
+          className={`min-w-[2.6rem] px-2 text-[11px] font-semibold tabular-nums ${seg}`}>
+          {rate}×
+        </button>
+        <button type="button" onClick={() => setMenu((m) => !m)} aria-label="Voice settings" aria-expanded={menu} title="Voice settings"
+          className={`px-2 ${seg} ${menu ? "bg-stone-100 text-stone-900" : ""}`}>
+          <Icon.Sliders size={14} />
+        </button>
+      </span>
+      {note && (
+        <span role="status" className="inline-flex max-w-xs items-start gap-1 text-[11px] leading-snug text-amber-700">
+          <Icon.Alert size={12} className="mt-px" />
+          {note}
+        </span>
+      )}
       {menu && (
-        <div className="absolute right-0 top-8 z-20 w-72 space-y-2 rounded-xl border border-stone-200 bg-white p-3 text-xs shadow-lg">
-          <div className="flex overflow-hidden rounded-lg border border-stone-200">
-            {[["ai", "Human voice (AI)"], ["device", "Device voice"]].map(([k, label]) => (
-              <button key={k} type="button" onClick={() => setEng(k)}
-                className={`flex-1 px-2 py-1.5 font-medium ${engine === k ? "bg-teal-600 text-white" : "bg-white text-stone-600 hover:bg-stone-50"}`}>
+        <div role="dialog" aria-label="Voice settings" className="rise absolute right-0 top-full z-30 mt-2 w-72 space-y-3 rounded-2xl border border-stone-200 bg-white p-3.5 text-xs shadow-xl ring-1 ring-black/5">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">Voice</span>
+            <button type="button" onClick={() => setMenu(false)} aria-label="Close" className="rounded-md p-0.5 text-stone-400 hover:bg-stone-100 hover:text-stone-700">
+              <Icon.X size={14} />
+            </button>
+          </div>
+          <div className="flex rounded-lg bg-stone-100 p-0.5">
+            {[["ai", "Human voice"], ["device", "Device voice"]].map(([k, label]) => (
+              <button key={k} type="button" onClick={() => setEng(k)} aria-pressed={engine === k}
+                className={`flex-1 rounded-md px-2 py-1.5 font-medium ${engine === k ? "bg-white text-stone-900 shadow-sm" : "text-stone-500 hover:text-stone-800"}`}>
                 {label}
               </button>
             ))}
@@ -343,7 +377,7 @@ export default function ListenButton({ text, opts, correct, reveal, plain }) {
           {engine === "ai" && ["hi", "en"].map((l) => (
             <label key={l} className="block">
               <span className="font-semibold text-stone-700">{l === "hi" ? "Hindi voice" : "English voice"}</span>
-              <select className={`${sel} mt-1 w-full`} value={aiPref[l]} onChange={(e) => choose(l, e.target.value)}>
+              <select className={sel} value={aiPref[l]} onChange={(e) => choose(l, e.target.value)}>
                 {AI_VOICES[l].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
               </select>
             </label>
@@ -354,7 +388,7 @@ export default function ListenButton({ text, opts, correct, reveal, plain }) {
               <label key={l} className="block">
                 <span className="font-semibold text-stone-700">{l === "hi" ? "Hindi voice" : "English voice"}</span>
                 {list.length ? (
-                  <select className={`${sel} mt-1 w-full`} value={pick(l)?.voiceURI || ""} onChange={(e) => choose(l, e.target.value)}>
+                  <select className={sel} value={pick(l)?.voiceURI || ""} onChange={(e) => choose(l, e.target.value)}>
                     {list.map((v) => <option key={v.voiceURI} value={v.voiceURI}>{v.name}</option>)}
                   </select>
                 ) : (
@@ -365,7 +399,7 @@ export default function ListenButton({ text, opts, correct, reveal, plain }) {
           })}
           <p className="text-[11px] leading-snug text-stone-500">
             {engine === "ai"
-              ? "Neural AI voices sound like a real person. Needs internet; if it is unavailable the device voice is used."
+              ? "Sounds like a real person. Needs internet; if it is unavailable the device voice is used."
               : "Voices with Natural, Neural, Google or Online in the name sound the most human."}
           </p>
         </div>

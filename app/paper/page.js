@@ -7,6 +7,7 @@ import { usePdfUrl } from "../../lib/pdfStore";
 import { toRows, tally, qHref } from "../../lib/analysis";
 import { downloadQuizCsv } from "../../lib/exportQuiz";
 import { Shell, Card, Stat, Ring, Bar, Chip, Skeleton, pct, toneFor, levelFor } from "../../components/ui";
+import { Icon } from "../../components/Icons";
 
 function View() {
   const sp = useSearchParams();
@@ -17,7 +18,7 @@ function View() {
     return (
       <Card className="p-6 text-sm">
         <p>This paper was not found in this browser. It may have been deleted, or the link was opened in a different browser.</p>
-        <Link href="/" className="mt-3 inline-block font-medium text-teal-700 hover:underline">← Back to all papers</Link>
+        <Link href="/" className="mt-3 inline-block font-medium text-teal-700 hover:underline"><Icon.ArrowLeft size={14} className="mr-1 inline align-[-2px]" />Back to all papers</Link>
       </Card>
     );
   }
@@ -42,7 +43,7 @@ function Analysis({ paper }) {
 
   return (
     <>
-      <Link href="/" className="text-sm font-medium text-teal-700 hover:underline print:hidden">← All papers</Link>
+      <Link href="/" className="text-sm font-medium text-teal-700 hover:underline print:hidden"><Icon.ArrowLeft size={14} className="mr-1 inline align-[-2px]" />All papers</Link>
       <div className="mt-2 flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="font-serif text-3xl font-semibold tracking-tight">{paper.title}</h1>

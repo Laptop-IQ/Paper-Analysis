@@ -1,28 +1,109 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --background: #faf9f5;
+  --foreground: #1a211f;
+}
+
+/* ===== "Ink & Emerald" premium theme =====
+   Neutrals (stone): warm ivory paper -> green-black ink.  Brand (teal): deep emerald.
+   Accent (amber): champagne gold.  Poori app ke existing Tailwind classes ab yahi palette use karti hain. */
+@theme {
+  --color-stone-50: #faf9f5;
+  --color-stone-100: #f4f2ec;
+  --color-stone-200: #e9e6dd;
+  --color-stone-300: #d8d4c8;
+  --color-stone-400: #a9a597;
+  --color-stone-500: #7b786b;
+  --color-stone-600: #5b5a4f;
+  --color-stone-700: #43443b;
+  --color-stone-800: #2c312c;
+  --color-stone-900: #1a211f;
+  --color-stone-950: #0e1412;
+
+  --color-teal-50: #eef7f4;
+  --color-teal-100: #d5ede6;
+  --color-teal-200: #abdacd;
+  --color-teal-300: #75c0b0;
+  --color-teal-400: #43a392;
+  --color-teal-500: #238575;
+  --color-teal-600: #146b5e;
+  --color-teal-700: #0e5a4f;
+  --color-teal-800: #0c4840;
+  --color-teal-900: #0a3a34;
+  --color-teal-950: #05221f;
+
+  --color-amber-50: #fcf8ec;
+  --color-amber-100: #f8efd0;
+  --color-amber-200: #f1dd9f;
+  --color-amber-300: #e8c76b;
+  --color-amber-400: #dcae3f;
+  --color-amber-500: #c4902a;
+  --color-amber-600: #a2741f;
+  --color-amber-700: #815a1c;
+  --color-amber-800: #664820;
+  --color-amber-900: #543b1f;
+
+  --shadow-xs: 0 1px 2px rgb(26 33 31 / 0.06);
+  --shadow-sm: 0 1px 2px rgb(26 33 31 / 0.06), 0 2px 6px -2px rgb(26 33 31 / 0.08);
+  --shadow-card: 0 1px 2px rgb(26 33 31 / 0.04), 0 12px 32px -16px rgb(26 33 31 / 0.16);
+  --shadow-xl: 0 2px 6px rgb(26 33 31 / 0.06), 0 28px 56px -18px rgb(26 33 31 / 0.34);
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+  --font-sans: var(--font-geist-sans), var(--font-deva-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-serif: var(--font-source-serif), ui-serif, Georgia, var(--font-deva-serif), serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-sans);
+  text-rendering: optimizeLegibility;
+  font-feature-settings: "cv11", "ss01";
+}
+
+/* Page background: halka emerald glow + ivory paper */
+.app-bg {
+  background:
+    radial-gradient(900px 360px at 50% -140px, rgb(14 90 79 / 0.09), transparent 70%),
+    linear-gradient(#faf9f5, #f5f3ec 70%);
+}
+/* Brand mark */
+.brand-mark {
+  background: linear-gradient(145deg, #146b5e, #0a3a34);
+  box-shadow: inset 0 0 0 1px rgb(232 199 107 / 0.55), 0 2px 6px -1px rgb(10 58 52 / 0.45);
+}
+::selection { background: rgb(14 90 79 / 0.16); }
+* { scrollbar-width: thin; scrollbar-color: #d8d4c8 transparent; }
+
+/* ---- UI polish: focus, press feedback, motion ---- */
+html { -webkit-tap-highlight-color: transparent; }
+:where(a, button, summary, select, input, textarea, [tabindex]):focus-visible {
+  outline: 2px solid #0f766e;
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+:where(button, [role="button"]) { cursor: pointer; transition: background-color .15s, color .15s, box-shadow .15s, transform .1s; }
+:where(button:not(:disabled)):active { transform: scale(0.97); }
+:where(button:disabled) { cursor: not-allowed; }
+:lang(hi), .hi { line-height: 1.9; }
+
+/* Equaliser: audio chalte waqt 3 bars */
+.eq { display: inline-flex; align-items: flex-end; gap: 2px; height: 14px; width: 14px; }
+.eq i { display: block; width: 3px; height: 100%; border-radius: 2px; background: currentColor; transform-origin: bottom; animation: eq 0.9s ease-in-out infinite; }
+.eq i:nth-child(2) { animation-delay: .18s; }
+.eq i:nth-child(3) { animation-delay: .36s; }
+@keyframes eq { 0%, 100% { transform: scaleY(.3); } 50% { transform: scaleY(1); } }
+
+@keyframes rise { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+.rise { animation: rise .22s ease-out both; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
 
 

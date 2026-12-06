@@ -4,6 +4,7 @@ import { usePathname } from "next/navigation";
 import { useBookmarks, validBookmarkCount } from "../lib/useBookmarks";
 import { usePapers } from "../lib/usePapers";
 import Backup from "./Backup";
+import { Icon } from "./Icons";
 
 // "indigo" is the brand accent (deep teal); the key name is kept for compatibility.
 export const TONE = {
@@ -15,7 +16,7 @@ export const TONE = {
   amber: {
     bar: "bg-amber-500",
     chip: "bg-amber-50 text-amber-800 ring-amber-600/25",
-    hex: "#d97706",
+    hex: "#c4902a",
   },
   rose: {
     bar: "bg-rose-600",
@@ -25,12 +26,12 @@ export const TONE = {
   indigo: {
     bar: "bg-teal-700",
     chip: "bg-teal-50 text-teal-800 ring-teal-700/20",
-    hex: "#0f766e",
+    hex: "#0e5a4f",
   },
   slate: {
     bar: "bg-stone-400",
     chip: "bg-stone-100 text-stone-600 ring-stone-500/15",
-    hex: "#a8a29e",
+    hex: "#a9a597",
   },
 };
 export const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
@@ -45,35 +46,37 @@ export function Shell({ children }) {
   const { list } = usePapers();
   const n = validBookmarkCount(map, list.map((p) => p.id));
   const links = [
-    ["/", "Papers"],
-    ["/overall", "Overall"],
-    ["/plan", "Study Plan"],
-    ["/revision", "Revision"],
+    ["/", "Papers", Icon.File],
+    ["/overall", "Overall", Icon.Chart],
+    ["/plan", "Study Plan", Icon.Calendar],
+    ["/revision", "Revision", Icon.Star],
   ];
   const on = (h) =>
     h === "/" ? path === "/" || path.startsWith("/paper") : path.startsWith(h);
   return (
-    <div className="flex min-h-screen flex-col bg-stone-50 text-stone-900 tabular-nums selection:bg-teal-100 [color-scheme:light]">
-      <header className="sticky top-0 z-20 border-b border-stone-200 bg-white/90 backdrop-blur print:hidden">
-        <nav className="mx-auto flex h-14 max-w-6xl items-center gap-8 px-4">
+    <div className="app-bg flex min-h-screen flex-col text-stone-900 tabular-nums selection:bg-teal-100 [color-scheme:light]">
+      <header className="sticky top-0 z-20 border-b border-stone-200/70 bg-white/75 backdrop-blur-xl backdrop-saturate-150 print:hidden">
+        <nav className="mx-auto flex h-14 max-w-6xl items-center gap-4 px-4 sm:gap-8">
           <Link href="/" className="flex items-center gap-2.5">
-            <span className="grid h-7 w-7 place-items-center rounded-md bg-stone-900 font-serif text-sm font-semibold text-white">
+            <span className="brand-mark grid h-8 w-8 place-items-center rounded-lg font-serif text-base font-semibold text-white">
               P
             </span>
-            <span className="font-serif text-lg font-semibold tracking-tight">
+            <span className="font-serif text-[19px] font-semibold tracking-tight text-stone-900">
               PaperLab
             </span>
           </Link>
-          <div className="flex h-full items-stretch gap-6">
-            {links.map(([h, label]) => (
+          <div className="flex h-full items-stretch gap-4 overflow-x-auto sm:gap-6">
+            {links.map(([h, label, Ico]) => (
               <Link
                 key={h}
                 href={h}
-                className={`relative flex items-center gap-1.5 text-sm font-medium transition ${on(h) ? "text-stone-900 after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:bg-stone-900" : "text-stone-500 hover:text-stone-900"}`}
+                aria-current={on(h) ? "page" : undefined}
+                className={`relative flex items-center gap-1.5 whitespace-nowrap text-sm font-medium transition ${on(h) ? "text-stone-900 after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:bg-amber-500" : "text-stone-500 hover:text-stone-900"}`}
               >
-                {label}
+                <Ico size={15} className={on(h) ? "text-teal-700" : ""} />
+                <span className="max-sm:hidden">{label}</span>
                 {h === "/revision" && n > 0 && (
-                  <span className="rounded bg-teal-700 px-1.5 text-[11px] font-semibold text-white">
+                  <span className="rounded-full bg-teal-700 px-1.5 text-[11px] font-semibold leading-4 text-white">
                     {n}
                   </span>
                 )}
@@ -100,7 +103,7 @@ export function Shell({ children }) {
 }
 
 export const Card = ({ className = "", children }) => (
-  <div className={`rounded-xl border border-stone-200 bg-white ${className}`}>
+  <div className={`rounded-2xl border border-stone-200/70 bg-white shadow-card ${className}`}>
     {children}
   </div>
 );
@@ -125,11 +128,11 @@ export const Bar = ({ value, tone = "indigo", className = "w-24" }) => (
 );
 
 export const Stat = ({ label, value, sub }) => (
-  <Card className="p-4">
-    <p className="text-[11px] font-semibold uppercase tracking-[0.1em] text-stone-500">
+  <Card className="p-5">
+    <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-stone-500">
       {label}
     </p>
-    <p className="mt-2 font-serif text-3xl font-semibold leading-none">
+    <p className="mt-3 font-serif text-[34px] font-semibold leading-none tracking-tight text-stone-900">
       {value}
     </p>
     {sub && <p className="mt-2 text-xs text-stone-500">{sub}</p>}
@@ -148,7 +151,7 @@ export function Ring({ value, size = 96, stroke = 8, tone = "indigo", label }) {
           cy={size / 2}
           r={r}
           fill="none"
-          stroke="#e7e5e4"
+          stroke="#e9e6dd"
           strokeWidth={stroke}
         />
         <circle
@@ -205,10 +208,10 @@ export function Trend({ points }) {
             x2={W - P}
             y1={y(g)}
             y2={y(g)}
-            stroke="#e7e5e4"
+            stroke="#e9e6dd"
             strokeDasharray="3 4"
           />
-          <text x={2} y={y(g) + 4} fontSize="11" fill="#a8a29e">
+          <text x={2} y={y(g) + 4} fontSize="11" fill="#a9a597">
             {g}%
           </text>
         </g>
@@ -216,7 +219,7 @@ export function Trend({ points }) {
       <path
         d={d}
         fill="none"
-        stroke="#0f766e"
+        stroke="#0e5a4f"
         strokeWidth="2.5"
         strokeLinejoin="round"
       />
@@ -227,7 +230,7 @@ export function Trend({ points }) {
             cy={y(p.pct)}
             r="4.5"
             fill="#fff"
-            stroke="#0f766e"
+            stroke="#0e5a4f"
             strokeWidth="2.5"
           >
             <title>{`${p.title}: ${p.pct}%`}</title>
@@ -237,7 +240,7 @@ export function Trend({ points }) {
             y={y(p.pct) - 11}
             fontSize="11"
             textAnchor="middle"
-            fill="#44403c"
+            fill="#43443b"
           >
             {p.pct}%
           </text>
@@ -246,7 +249,7 @@ export function Trend({ points }) {
             y={H - 6}
             fontSize="11"
             textAnchor="middle"
-            fill="#a8a29e"
+            fill="#a9a597"
           >
             P{i + 1}
           </text>
