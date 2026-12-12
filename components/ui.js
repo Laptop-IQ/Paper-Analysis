@@ -56,21 +56,21 @@ export function Shell({ children }) {
   return (
     <div className="flex min-h-screen flex-col bg-stone-50 text-stone-900 tabular-nums selection:bg-teal-100 [color-scheme:light]">
       <header className="sticky top-0 z-20 border-b border-stone-200 bg-white/90 backdrop-blur print:hidden">
-        <nav className="mx-auto flex h-14 max-w-6xl items-center gap-8 px-4">
-          <Link href="/" className="flex items-center gap-2.5">
+        <nav className="mx-auto flex h-14 max-w-6xl items-center gap-3 px-4 sm:gap-8">
+          <Link href="/" className="flex shrink-0 items-center gap-2.5" aria-label="PaperLab home">
             <span className="grid h-7 w-7 place-items-center rounded-md bg-stone-900 font-serif text-sm font-semibold text-white">
               P
             </span>
-            <span className="font-serif text-lg font-semibold tracking-tight">
+            <span className="hidden font-serif text-lg font-semibold tracking-tight sm:inline">
               PaperLab
             </span>
           </Link>
-          <div className="flex h-full items-stretch gap-6">
+          <div className="flex h-full min-w-0 flex-1 items-stretch gap-4 overflow-x-auto whitespace-nowrap [-ms-overflow-style:none] [scrollbar-width:none] sm:flex-none sm:gap-6 [&::-webkit-scrollbar]:hidden">
             {links.map(([h, label]) => (
               <Link
                 key={h}
                 href={h}
-                className={`relative flex items-center gap-1.5 text-sm font-medium transition ${on(h) ? "text-stone-900 after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:bg-stone-900" : "text-stone-500 hover:text-stone-900"}`}
+                className={`relative flex shrink-0 items-center gap-1.5 text-[13px] font-medium transition sm:text-sm ${on(h) ? "text-stone-900 after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:bg-stone-900" : "text-stone-500 hover:text-stone-900"}`}
               >
                 {label}
                 {h === "/revision" && n > 0 && (
