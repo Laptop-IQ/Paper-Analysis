@@ -356,7 +356,7 @@ const TONES = {
 function Section({ icon, title, tone = "teal", aside, children }) {
   const [badge, box] = TONES[tone];
   return (
-    <section className={`rounded-xl border bg-white p-4 sm:p-5 ${box}`}>
+    <section className={`min-w-0 rounded-xl border bg-white p-4 sm:p-5 ${box}`}>
       <div className="flex items-center gap-2.5">
         <span className={`grid h-8 w-8 place-items-center rounded-lg ${badge}`}>
           <Ico n={icon} className="h-4 w-4" />
@@ -502,6 +502,8 @@ export default function Solve() {
   const [copied, setCopied] = useState(false);
   const [undo, setUndo] = useState(null); // last removed recent items, for the Undo toast
   const undoTimer = useRef(null);
+  const abort = useRef(null);
+  const [slow, setSlow] = useState(false);
   const pick = useRef(null),
     snap = useRef(null),
     top = useRef(null);
@@ -599,16 +601,41 @@ export default function Solve() {
     } catch {}
   };
 
-  async function drawVisual(s, l = lang) {
-    setVis({ busy: true });
+  // fetch that gives up after `ms` so the page never hangs on "Solving"
+  async function post(body, ms) {
+    const ac = new AbortController();
+    abort.current = ac;
+    const timer = setTimeout(() => ac.abort("timeout"), ms);
     try {
       const res = await fetch("/api/solve", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ stage: "visual", solved: s, lang: l }),
+        body: JSON.stringify(body),
+        signal: ac.signal,
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || "Something went wrong.");
+      if (!res.ok)
+        throw new Error(
+          data.error || `Server error (${res.status}). Please try again.`,
+        );
+      return data;
+    } catch (e) {
+      if (e.name === "AbortError" || ac.signal.aborted)
+        throw new Error(
+          ac.signal.reason === "timeout"
+            ? "This is taking too long. Gemini may be busy or the quota is over. Wait a minute and try again."
+            : "Cancelled.",
+        );
+      throw e;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function drawVisual(s, l = lang) {
+    setVis({ busy: true });
+    try {
+      const data = await post({ stage: "visual", solved: s, lang: l }, 80000);
       setVis({ slides: data.slides });
       setHist((h) => {
         const next = h.map((x) =>
@@ -629,19 +656,14 @@ export default function Solve() {
     setBusy(true);
     setError("");
     setStep(0);
+    setSlow(false);
     const t = setInterval(() => setStep((x) => Math.min(x + 1, 2)), 6000);
+    const t2 = setTimeout(() => setSlow(true), 25000);
     try {
-      const res = await fetch("/api/solve", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ image: src, lang: l }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || "Something went wrong.");
+      const data = await post({ image: src, lang: l }, 85000);
       setSolved(data.solved);
       setVis({});
       await remember(data.solved);
-      drawVisual(data.solved, l);
       setTimeout(
         () =>
           top.current?.scrollIntoView({ behavior: "smooth", block: "start" }),
@@ -651,7 +673,9 @@ export default function Solve() {
       setError(e.message);
     } finally {
       clearInterval(t);
+      clearTimeout(t2);
       setBusy(false);
+      setSlow(false);
     }
   }
 
@@ -701,7 +725,6 @@ export default function Solve() {
     setSolved(h.solved);
     setVis(h.slides ? { slides: h.slides } : {});
     setError("");
-    if (!h.slides) drawVisual(h.solved);
     setTimeout(() => top.current?.scrollIntoView({ behavior: "smooth" }), 50);
   };
 
@@ -924,6 +947,15 @@ export default function Solve() {
                       {s}
                     </li>
                   ))}
+                  <li className="ml-auto flex items-center gap-3 text-xs text-stone-500">
+                    {slow && <span>Taking longer than usual</span>}
+                    <button
+                      onClick={() => abort.current?.abort("user")}
+                      className={`font-semibold text-stone-700 underline underline-offset-2 hover:text-rose-700 ${FOCUS}`}
+                    >
+                      Cancel
+                    </button>
+                  </li>
                 </ol>
               )}
             </Card>
@@ -948,9 +980,9 @@ export default function Solve() {
                   Clear all
                 </button>
               </div>
-              <ul className="mt-2 grid gap-2 sm:grid-cols-2">
+              <ul className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
                 {hist.map((h) => (
-                  <li key={h.id} className="group relative">
+                  <li key={h.id} className="group relative min-w-0">
                     <button
                       onClick={() => open(h)}
                       className={`flex w-full items-center gap-3 rounded-xl border border-stone-200 bg-white p-2 pr-12 text-left transition hover:border-teal-600 hover:shadow-sm ${FOCUS}`}
@@ -994,8 +1026,8 @@ export default function Solve() {
 
       {/* ---------- solution ---------- */}
       {solved && (
-        <div className="grid gap-6 lg:grid-cols-[340px_minmax(0,1fr)]">
-          <aside className="space-y-4 lg:sticky lg:top-20 lg:self-start">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[340px_minmax(0,1fr)]">
+          <aside className="min-w-0 space-y-4 lg:sticky lg:top-20 lg:self-start">
             {src && (
               <Card className="overflow-hidden">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -1008,7 +1040,7 @@ export default function Solve() {
             )}
             <Card className="p-4">
               <h2 className="text-sm font-semibold text-stone-800">Question</h2>
-              <p className="mt-1.5 whitespace-pre-line text-sm leading-6 text-stone-800">
+              <p className="mt-1.5 whitespace-pre-line text-sm leading-6 text-stone-800 [overflow-wrap:anywhere]">
                 {solved.question}
               </p>
               {solved.options.length > 0 && (
@@ -1035,7 +1067,7 @@ export default function Solve() {
             </button>
           </aside>
 
-          <div className="min-w-0 space-y-4">
+          <div className="min-w-0 space-y-4 [overflow-wrap:anywhere]">
             {/* answer */}
             <div className="rounded-xl bg-teal-950 p-5 text-white sm:p-6">
               <p className="text-xs text-teal-100/70">Answer</p>
@@ -1101,7 +1133,7 @@ export default function Solve() {
                   {solved.concept.formulas.map((f) => (
                     <code
                       key={f}
-                      className="rounded-md bg-teal-50 px-2.5 py-1 font-mono text-[13px] text-teal-900 ring-1 ring-inset ring-teal-700/15"
+                      className="max-w-full rounded-md bg-teal-50 px-2.5 py-1 font-mono text-[13px] text-teal-900 [overflow-wrap:anywhere] ring-1 ring-inset ring-teal-700/15"
                     >
                       {f}
                     </code>
@@ -1128,7 +1160,7 @@ export default function Solve() {
                           {s.title}
                         </p>
                       )}
-                      <p className="whitespace-pre-line text-sm leading-6 text-stone-700">
+                      <p className="whitespace-pre-line text-sm leading-6 text-stone-700 [overflow-wrap:anywhere]">
                         {s.work}
                       </p>
                     </div>
@@ -1170,10 +1202,23 @@ export default function Solve() {
             <Section icon="eye" title="Visual concept" tone="teal">
               {vis.busy || vis.error || vis.slides ? (
                 <Visual st={vis} onRetry={() => drawVisual(solved)} />
-              ) : null}
+              ) : (
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    onClick={() => drawVisual(solved)}
+                    className={`inline-flex items-center gap-2 rounded-lg border border-stone-300 bg-white px-4 py-2.5 text-sm font-semibold text-stone-800 hover:border-teal-700 hover:text-teal-800 ${FOCUS}`}
+                  >
+                    <Ico n="eye" className="h-4 w-4" />
+                    Draw visual concept
+                  </button>
+                  <span className="text-xs text-stone-500">
+                    Only when you need it
+                  </span>
+                </div>
+              )}
             </Section>
 
-            <div className="grid gap-4 md:grid-cols-2">
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               {solved.tricks.length > 0 && (
                 <Section icon="brain" title="Memory trick" tone="teal">
                   <Bullets items={solved.tricks} />

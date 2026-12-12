@@ -73,7 +73,7 @@ export async function POST(req) {
     };
     if (!data.question) return Response.json({ error: "Invalid request." }, { status: 400 });
     let text;
-    try { text = await askGemini([{ text: VISUAL(data, hi) }], { light: false }); }
+    try { text = await askGemini([{ text: VISUAL(data, hi) }], { light: true }); }
     catch (e) { return Response.json({ error: e.message, daily: !!e.daily }, { status: e.status || 502 }); }
     try {
       const slides = (Array.isArray(parse(text).slides) ? parse(text).slides : [])
@@ -92,7 +92,7 @@ export async function POST(req) {
   if (!m) return Response.json({ error: "Please upload a clear JPG, PNG or WebP photo of the question." }, { status: 400 });
   let text;
   try {
-    text = await askGemini([{ text: SOLVE(hi) }, { inline_data: { mime_type: m[1], data: m[2] } }], { light: false });
+    text = await askGemini([{ text: SOLVE(hi) }, { inline_data: { mime_type: m[1], data: m[2] } }], { light: false, fast: true });
   } catch (e) {
     return Response.json({ error: e.message, daily: !!e.daily }, { status: e.status || 502 });
   }
