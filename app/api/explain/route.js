@@ -1,26 +1,62 @@
-import { askGemini } from "../../../lib/gemini";
+import { askGemini, streamGemini } from "../../../lib/gemini";
 export const maxDuration = 60;
 
-const PROMPT = (d, hindi) => `You are an expert SSC exam tutor. Explain the solution to this question for a student preparing for SSC CGL.
+const HEAD = {
+  en: { ans: "Correct answer", concept: "Concept", sol: "Step-by-step solution", wrong: "Why the other options are wrong", short: "Shortcut (fast method)", mem: "Memory trick", trap: "Common trap", more: "Also revise" },
+  hi: { ans: "सही उत्तर", concept: "मूल अवधारणा", sol: "हल (चरण-दर-चरण)", wrong: "बाकी विकल्प क्यों गलत हैं", short: "शॉर्टकट (तेज़ तरीका)", mem: "याद रखने की ट्रिक", trap: "सावधानी (आम गलती)", more: "इन्हें भी पढ़ें" },
+};
+const HINT = {
+  Quant: "Shortcut: give the fastest exam method (formula shortcut, approximation, Vedic maths, ratio trick or option elimination) that solves it in under 30 seconds.",
+  Reasoning: "Shortcut: give the quick pattern/rule to crack this type in under 30 seconds (and how to eliminate options).",
+  English: "Shortcut: give the grammar/vocabulary rule that decides the answer, with one short example sentence.",
+  "General Awareness": "Shortcut: give a quick way to recall or eliminate options. Do not invent facts; if unsure, rely on the answer key.",
+};
+
+const PROMPT = (d, hindi, stream) => {
+  const H = HEAD[hindi ? "hi" : "en"];
+  const wrongNote = d.chosen && d.chosen !== d.correct ? `Start this part with why the student's chosen option ${d.chosen} is wrong, then` : "Then";
+  return `You are a top SSC CGL mentor with 10+ years of coaching experience. Answer like a professional teacher: precise, well structured, exam-focused, and encouraging.
 
 Section: ${d.section}
 Topic: ${d.topic}
 Question: ${d.text}
 Options:
 ${d.options.map((o, i) => `${i + 1}. ${o || "(image option)"}`).join("\n")}
-Correct option (from the official answer key): ${d.correct}${d.ans ? ` — ${d.ans}` : ""}
+Correct option (official answer key): ${d.correct}${d.ans ? ` - ${d.ans}` : ""}
 ${d.chosen ? `The student chose option ${d.chosen}${d.chosen === d.correct ? " (correct)" : " (wrong)"}.` : "The student skipped this question."}
 ${d.hasImage ? "An image of the question's figure/diagram is attached; use it." : ""}
 ${d.needsPdf ? "Note: part of this question (a figure, table or image option) is not available as text. Explain as far as the available text allows and say clearly if something cannot be verified." : ""}
 
-Write the explanation in ${hindi ? "simple Hindi (Devanagari). Keep numbers, equations and option letters/codes unchanged" : "simple English"}:
-1. Why the correct option is right: give the step-by-step working or reasoning.
-2. ${d.chosen && d.chosen !== d.correct ? "Why the student's chosen option is wrong." : "Why the other options are wrong (briefly)."}
-3. One short trick or tip to remember for this topic.
-ACCURACY RULES (very important): Treat the official answer key as correct. State only facts you are certain about. Never invent dates, names, numbers or connections. When you explain a wrong option that is a person, event, place or term, say only what it is genuinely known for; never attach it to the topic of the question unless it truly belongs there. If you are not sure about a wrong option, just say it does not match the correct answer instead of guessing details.
-Keep it concise (under 180 words). Use \\n for line breaks and plain text only, no markdown.
+Write in ${hindi ? "simple Hindi (Devanagari). Keep numbers, equations, option numbers and letter codes unchanged" : "simple English"}.
+Use EXACTLY these sections, each heading on its own line starting with its emoji, content on the lines below it. Plain text only: no markdown, no asterisks. Leave a blank line between sections.
 
-Return ONLY valid JSON, with no extra text: {"explanation":"..."}`;
+✅ ${H.ans}
+Option number and the answer in one line.
+
+📘 ${H.concept}
+The core idea, rule or formula in 1-2 lines.
+
+🧮 ${H.sol}
+Numbered steps showing the working clearly and correctly.
+
+❌ ${H.wrong}
+${wrongNote} one short line for each remaining wrong option.
+
+⚡ ${H.short}
+${HINT[d.section] || HINT.Reasoning}
+
+🧠 ${H.mem}
+One memorable trick (mnemonic, acronym, rhyme, pattern or mini-story) so the student never forgets this.
+
+⚠️ ${H.trap}
+The common mistake or trap examiners set here.
+
+🔗 ${H.more}
+2-3 related points/formulas/facts to revise next.
+
+Treat the official answer key as correct. Keep the whole answer under 300 words.
+${stream ? "Start directly with the first heading. No JSON." : 'Return ONLY valid JSON with no extra text: {"explanation":"..."} using \\n for line breaks.'}`;
+};
 
 export async function POST(req) {
   const d = await req.json().catch(() => null);
@@ -37,13 +73,52 @@ export async function POST(req) {
 
   const m = typeof d.image === "string" && d.image.length < 4_000_000 ? d.image.match(/^data:(image\/(?:jpeg|png|webp));base64,(.+)$/) : null;
   data.hasImage = !!m;
-  const parts = [{ text: PROMPT(data, d.lang === "hi") }];
+  const parts = [{ text: PROMPT(data, d.lang === "hi", !!d.stream) }];
   if (m) parts.push({ inline_data: { mime_type: m[1], data: m[2] } });
+
+  // Streaming: pehla shabd aate hi bhejna shuru (3-5 second me dikhne lagta hai)
+  if (d.stream) {
+    const it = streamGemini(parts, { light: true, maxOutputTokens: 2500 })[Symbol.asyncIterator]();
+    let first;
+    try {
+      first = await it.next();
+      if (first.done) throw Object.assign(new Error("Gemini returned an empty response."), { status: 502 });
+    } catch (e) {
+      // Quota khatam hone par fallback bekaar hai; baaki errors (5xx, 400, empty) par purana non-stream tarika try karo
+      if (e.daily || e.status === 429 || e.status === 500) return Response.json({ error: e.message, daily: !!e.daily }, { status: e.status || 502 });
+      console.error("[explain] stream failed, falling back:", e.message);
+      try {
+        const alt = [{ text: PROMPT(data, d.lang === "hi", false) }, ...parts.slice(1)];
+        const t = await askGemini(alt, { light: true });
+        const j = JSON.parse(t.slice(t.indexOf("{"), t.lastIndexOf("}") + 1));
+        if (!j.explanation) throw new Error("empty");
+        return new Response(String(j.explanation), { headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });
+      } catch (e2) {
+        return Response.json({ error: e2.status ? e2.message : "Could not read the explanation. Please try again." }, { status: e2.status || 422 });
+      }
+    }
+    const enc = new TextEncoder();
+    const body = new ReadableStream({
+      async start(c) {
+        c.enqueue(enc.encode(first.value));
+        try {
+          for (;;) {
+            const n = await it.next();
+            if (n.done) break;
+            c.enqueue(enc.encode(n.value));
+          }
+        } catch (e) {
+          console.error("[explain] stream broke:", e.message);
+        }
+        c.close();
+      },
+    });
+    return new Response(body, { headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });
+  }
 
   let text;
   try {
-    // Facts (history, GK) me chhota "lite" model galti karta hai, isliye main model; quota bachana ho to .env.local me GEMINI_EXPLAIN_LIGHT=1.
-    text = await askGemini(parts, { light: process.env.GEMINI_EXPLAIN_LIGHT === "1" });
+    text = await askGemini(parts, { light: true });
   } catch (e) {
     return Response.json({ error: e.message }, { status: e.status || 502 });
   }

@@ -5,13 +5,14 @@ import { usePapers } from "../../lib/usePapers";
 import { useBookmarks, bmKey } from "../../lib/useBookmarks";
 import { toRows } from "../../lib/analysis";
 import { Shell, Card } from "../../components/ui";
+import { usePractice } from "../../lib/usePractice";
 import QuestionCard from "../../components/QuestionCard";
-import { Icon } from "../../components/Icons";
 
 export default function Revision() {
   const { list } = usePapers();
   const { map } = useBookmarks();
   const [practice, setPractice] = useState(false);
+  const { stats, record } = usePractice();
   const all = list.flatMap(toRows).filter((r) => map[bmKey(r)]);
   const [q, setQ] = useState("");
   const [st, setSt] = useState("all");
@@ -32,7 +33,7 @@ export default function Revision() {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="font-serif text-3xl font-semibold tracking-tight">Revision list <span className="text-stone-400">({all.length})</span></h1>
-          <p className="text-sm text-stone-500">Questions you starred, with your own notes. Saved in this browser.</p>
+          <p className="text-sm text-stone-500">Questions you starred with ★, with your own notes. Saved in this browser.</p>
         </div>
         {all.length > 0 && (
           <button onClick={() => setPractice(!practice)}
@@ -61,12 +62,12 @@ export default function Revision() {
       )}
 
       <div className="mt-5 space-y-4">
-        {rows.map((r) => <QuestionCard key={bmKey(r)} r={r} practice={practice} showPaper showNote />)}
+        {rows.map((r) => <QuestionCard key={bmKey(r)} r={r} practice={practice} showPaper showNote stat={stats[bmKey(r)]} onAnswer={(q, ok) => record(bmKey(q), ok)} />)}
         {all.length === 0 && (
           <Card className="p-10 text-center">
-            <span className="mx-auto grid h-12 w-12 place-items-center rounded-full bg-stone-100 text-stone-400"><Icon.Star size={24} /></span>
+            <p className="text-3xl">☆</p>
             <p className="mt-2 font-semibold">Nothing saved yet</p>
-            <p className="mt-1 text-sm text-stone-500">Tap the star on any question to add it here and attach a note.</p>
+            <p className="mt-1 text-sm text-stone-500">Tap the ★ on any question to add it here and attach a note.</p>
             <Link href="/" className="mt-4 inline-block rounded-xl bg-teal-700 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-800">Browse papers</Link>
           </Card>
         )}

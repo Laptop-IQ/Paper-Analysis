@@ -1,9 +1,8 @@
 "use client";
 import { useState } from "react";
 import ListenButton from "./ListenButton";
-import { Icon } from "./Icons";
 
-// Concept samajhne ke liye: AI diagram.
+// Concept samajhne ke liye: AI diagram aur step-by-step visual explainer (narration ke saath).
 const CACHE = "visualCache";
 const readC = () => { try { return JSON.parse(localStorage.getItem(CACHE) || "{}"); } catch { return {}; } };
 const writeC = (k, v) => {
@@ -17,12 +16,13 @@ const writeC = (k, v) => {
 const src = (svg) => "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
 
 const TABS = [
-  ["diagram", "Diagram", Icon.Diagram],
+  ["diagram", "🖼 Diagram"],
+  ["explainer", "🎬 Visual explainer"],
 ];
 
 export default function ConceptVisual({ id, r, lang, image }) {
   const [tab, setTab] = useState("");
-  const [st, setSt] = useState({}); // tab -> { busy, error, slides }
+  const [st, setSt] = useState({}); // tab -> { busy, error, slides, image }
   const [i, setI] = useState(0);
 
   async function load(kind, force = false) {
@@ -48,29 +48,29 @@ export default function ConceptVisual({ id, r, lang, image }) {
   const cur = st[tab] || {};
   const slides = cur.slides || [];
   const slide = slides[Math.min(i, slides.length - 1)];
-  const btn = "rounded-full px-3 py-1.5 text-xs font-semibold ring-1 ring-inset";
+  const btn = "rounded-lg px-2.5 py-1.5 text-xs font-medium ring-1 ring-inset";
 
   return (
     <div className="mt-3 border-t border-teal-100 pt-3">
-      <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-teal-800/80">Understand the concept visually</p>
+      <p className="mb-2 text-xs font-semibold text-teal-800">Understand the concept visually</p>
       <div className="flex flex-wrap gap-2">
-        {TABS.map(([k, label, Ico]) => (
+        {TABS.map(([k, label]) => (
           <button key={k} type="button" onClick={() => (tab === k ? setTab("") : load(k))}
-            className={`${btn} inline-flex items-center gap-1.5 ${tab === k ? "bg-teal-700 text-white ring-teal-700" : "bg-white text-teal-800 ring-teal-700/25 hover:bg-teal-50"}`}>
-            <Ico size={14} />{label}
+            className={`${btn} ${tab === k ? "bg-teal-600 text-white ring-teal-600" : "bg-white text-teal-800 ring-teal-700/25 hover:bg-teal-50"}`}>
+            {label}
           </button>
         ))}
       </div>
 
-      {tab && cur.busy && <p className="mt-3 inline-flex items-center gap-2 text-sm text-teal-700"><Icon.Spinner size={14} className="animate-spin" /> Drawing it for you… (10-40 seconds)</p>}
+      {tab && cur.busy && <p className="mt-3 text-sm text-teal-700">Drawing it for you… (10-40 seconds)</p>}
       {tab && cur.error && (
         <p className="mt-3 text-sm text-rose-600">
           {cur.error}{" "}
-          <button onClick={() => load(tab, true)} className="inline-flex items-center gap-1 font-medium underline"><Icon.Refresh size={12} />Retry</button>
+          <button onClick={() => load(tab, true)} className="font-medium underline">Retry</button>
         </p>
       )}
 
-      {tab === "diagram" && slide && (
+      {(tab === "diagram" || tab === "explainer") && slide && (
         <div className="mt-3">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={src(slide.svg)} alt={slide.title || "Concept diagram"} className="w-full rounded-xl border border-stone-200 bg-white" />
@@ -83,13 +83,13 @@ export default function ConceptVisual({ id, r, lang, image }) {
           </div>
           {slides.length > 1 && (
             <div className="mt-2 flex items-center gap-2 text-xs">
-              <button disabled={i === 0} onClick={() => setI(i - 1)} className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 font-medium ring-1 ring-stone-200 hover:bg-stone-50 disabled:opacity-40"><Icon.ChevronLeft size={14} />Back</button>
+              <button disabled={i === 0} onClick={() => setI(i - 1)} className="rounded-md px-2 py-1 ring-1 ring-stone-200 disabled:opacity-40">← Back</button>
               <span className="text-stone-500">{i + 1} / {slides.length}</span>
-              <button disabled={i >= slides.length - 1} onClick={() => setI(i + 1)} className="inline-flex items-center gap-1 rounded-lg bg-stone-900 px-2.5 py-1.5 font-medium text-white hover:bg-stone-800 disabled:opacity-40">Next<Icon.ChevronRight size={14} /></button>
-              <button onClick={() => load(tab, true)} className="ml-auto inline-flex items-center gap-1 text-stone-500 hover:text-stone-800"><Icon.Refresh size={12} />Redraw</button>
+              <button disabled={i >= slides.length - 1} onClick={() => setI(i + 1)} className="rounded-md bg-stone-900 px-2 py-1 text-white disabled:opacity-40">Next →</button>
+              <button onClick={() => load(tab, true)} className="ml-auto text-stone-400 underline">Redraw</button>
             </div>
           )}
-          {slides.length === 1 && <button onClick={() => load(tab, true)} className="mt-1 inline-flex items-center gap-1 text-[11px] text-stone-500 hover:text-stone-800"><Icon.Refresh size={11} />Redraw</button>}
+          {slides.length === 1 && <button onClick={() => load(tab, true)} className="mt-1 text-[11px] text-stone-400 underline">Redraw</button>}
           <p className="mt-1 text-[11px] text-stone-400">AI-drawn. If it disagrees with the answer key, trust the key.</p>
         </div>
       )}

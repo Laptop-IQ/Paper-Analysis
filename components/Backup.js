@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 // Sab data browser me hai (localStorage). Browser data clear hua to sab ja sakta hai,
 // isliye ek JSON backup download/restore.  PDF files (IndexedDB) backup me shamil nahi hain.
 const ARRAYS = ["uploadedPapers"];
-const OBJECTS = ["bookmarks", "questionImages", "explainCache", "hiCache", "visualCache"];
+const OBJECTS = ["bookmarks", "questionImages", "explainCache", "hiCache", "visualCache", "practiceStats"];
 const PLAIN = ["lang"];
 
 const readJ = (k, d) => {

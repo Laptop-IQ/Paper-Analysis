@@ -10,7 +10,9 @@ import { useHindi } from "../../lib/useHindi";
 import { toRows, qHref } from "../../lib/analysis";
 import { Shell, Card, Skeleton } from "../../components/ui";
 import QuestionCard from "../../components/QuestionCard";
-import { Icon } from "../../components/Icons";
+import PracticeSummary from "../../components/PracticeSummary";
+import { usePractice, isDue } from "../../lib/usePractice";
+import { bmKey } from "../../lib/useBookmarks";
 
 function View() {
   const sp = useSearchParams();
@@ -31,7 +33,7 @@ function View() {
           href="/"
           className="mt-3 inline-block font-medium text-teal-700 hover:underline"
         >
-          <Icon.ArrowLeft size={14} className="mr-1 inline align-[-2px]" />Back to all papers
+          ← Back to all papers
         </Link>
       </Card>
     );
@@ -55,6 +57,23 @@ function List({ paper, rows, section, topic, concept, st, mode0 }) {
   const [practice, setPractice] = useState(mode0 === "practice");
   const [q, setQ] = useState("");
   const [limit, setLimit] = useState(30);
+  const { stats, record } = usePractice();
+  const [session, setSession] = useState({}); // is session ke answers: key -> { ok, r }
+  const [wrongSet, setWrongSet] = useState(null); // "Practice only wrong" ke liye questions ki snapshot
+  const [epoch, setEpoch] = useState(0); // badalne par cards fresh (bina pick ke) ho jate hain
+  const onAnswer = (r, ok, pick, ms) => {
+    record(bmKey(r), ok);
+    setSession((s) => ({ ...s, [bmKey(r)]: { ok, r, pick, ms, at: Date.now() } }));
+  };
+  const [mode2, setMode2] = useState(""); // "wrong" | "due" | ""
+  const startSet = (kind) => {
+    const keep = kind === "due" ? (r) => isDue(stats[bmKey(r)]) : (r) => stats[bmKey(r)]?.last === "w";
+    setWrongSet(base.filter(keep).map(bmKey));
+    setMode2(kind);
+    setSession({});
+    setLimit(30);
+    setEpoch((e) => e + 1);
+  };
   const mode = practice ? "practice" : "";
   const searchRef = useRef(null);
   useEffect(() => {
@@ -131,13 +150,14 @@ function List({ paper, rows, section, topic, concept, st, mode0 }) {
     (r) => (!st || match(r, st)) && (!figOnly || r.needsPdf),
   );
   const needle = q.trim().toLowerCase();
+  const pool = wrongSet ? byStatus.filter((r) => wrongSet.includes(bmKey(r))) : byStatus;
   const found = needle
-    ? byStatus.filter((r) =>
+    ? pool.filter((r) =>
         `${r.text} ${(r.options || []).join(" ")} ${r.topic}`
           .toLowerCase()
           .includes(needle),
       )
-    : byStatus;
+    : pool;
   const shown = found.slice(0, limit);
   const { lang, setLang, view, busy, error } = useHindi(pid, shown);
 
@@ -157,7 +177,7 @@ function List({ paper, rows, section, topic, concept, st, mode0 }) {
         href={pid === "all" ? "/overall" : `/paper?id=${pid}`}
         className="text-sm font-medium text-teal-700 hover:underline"
       >
-        <Icon.ArrowLeft size={14} className="mr-1 inline align-[-2px]" />Back to analysis
+        ← Back to analysis
       </Link>
       <h1 className="mt-2 font-serif text-3xl font-semibold tracking-tight">
         {title}
@@ -227,9 +247,21 @@ function List({ paper, rows, section, topic, concept, st, mode0 }) {
         </p>
       )}
       {practice && (
-        <p className="mt-2 text-xs text-stone-500">
-          Practice mode hides the answers. Pick an option to check yourself.
-        </p>
+        <>
+          <p className="mt-2 text-xs text-stone-500">
+            Practice mode hides the answers. Pick an option to check yourself.
+          </p>
+          <PracticeSummary
+            session={session}
+            stats={stats}
+            rows={base}
+            mode={mode2}
+            onPracticeWrong={() => startSet("wrong")}
+            onPracticeDue={() => startSet("due")}
+            onShowAll={() => { setWrongSet(null); setMode2(""); setSession({}); setEpoch((e) => e + 1); }}
+            onReset={() => { setSession({}); setEpoch((e) => e + 1); }}
+          />
+        </>
       )}
 
       <div className="mt-4 flex flex-wrap gap-2">
@@ -301,7 +333,7 @@ function List({ paper, rows, section, topic, concept, st, mode0 }) {
           aria-pressed={figOnly}
           className={`mt-3 rounded-md px-3 py-1.5 text-sm font-medium ${figOnly ? "bg-amber-500 text-white" : "bg-amber-50 text-amber-800 ring-1 ring-amber-300 hover:bg-amber-100"}`}
         >
-          <Icon.Image size={15} className="mr-1.5 inline align-[-3px]" />Image / Diagram wale questions{" "}
+          🖼 Image / Diagram wale questions{" "}
           <span className={figOnly ? "text-white/80" : "text-amber-600"}>
             {figCount}
           </span>
@@ -314,8 +346,8 @@ function List({ paper, rows, section, topic, concept, st, mode0 }) {
           className="ml-2 mt-3 rounded-md bg-teal-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-teal-800 disabled:opacity-60"
         >
           {bulk && bulk.done < bulk.total
-            ? `Figures nikal raha hai… ${bulk.done}/${bulk.total}`
-            : "Sab figures PDF se nikalo"}
+            ? `AI figures nikal raha hai… ${bulk.done}/${bulk.total}`
+            : "✨ Sab figures PDF se AI se nikalo"}
         </button>
       )}
       {bulk && bulk.done === bulk.total && (
@@ -329,8 +361,10 @@ function List({ paper, rows, section, topic, concept, st, mode0 }) {
       <div className="mt-5 space-y-4">
         {shown.map((r) => (
           <QuestionCard
-            key={r.pid + r.section + r.no}
+            key={r.pid + r.section + r.no + epoch}
             r={r}
+            stat={stats[bmKey(r)]}
+            onAnswer={onAnswer}
             v={view(r)}
             pdfUrl={pid === "all" ? null : pdfUrl}
             practice={practice}

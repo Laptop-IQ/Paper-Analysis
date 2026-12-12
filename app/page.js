@@ -10,7 +10,6 @@ import Uploader from "../components/Uploader";
 import FixPaper from "../components/FixPaper";
 import { toRows, tally, qHref } from "../lib/analysis";
 import { Shell, Card, Ring, Bar, Chip, pct, toneFor } from "../components/ui";
-import { Icon as Ico } from "../components/Icons";
 
 export default function Home() {
   const { list, uploaded, update, ready } = usePapers();
@@ -130,7 +129,7 @@ export default function Home() {
             href="/overall"
             className="rounded-lg bg-stone-900 px-4 py-2 text-sm font-semibold text-white hover:bg-stone-700"
           >
-            View overall analysis<Ico.ArrowRight size={14} className="ml-1 inline align-[-2px]" />
+            View overall analysis →
           </Link>
         </div>
       </div>
