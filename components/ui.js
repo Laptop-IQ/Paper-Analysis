@@ -49,6 +49,7 @@ export function Shell({ children }) {
     ["/overall", "Overall"],
     ["/plan", "Study Plan"],
     ["/revision", "Revision"],
+    ["/solve", "Solve"],
   ];
   const on = (h) =>
     h === "/" ? path === "/" || path.startsWith("/paper") : path.startsWith(h);
