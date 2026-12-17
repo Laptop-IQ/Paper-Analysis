@@ -1,5 +1,5 @@
 "use client";
-import { Suspense, useEffect, useRef, useState } from "react";
+import { Fragment, Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { usePapers } from "../../lib/usePapers";
@@ -13,6 +13,7 @@ import QuestionCard from "../../components/QuestionCard";
 import PracticeSummary from "../../components/PracticeSummary";
 import { usePractice, isDue } from "../../lib/usePractice";
 import { bmKey } from "../../lib/useBookmarks";
+import { tkey, isHistoryRow, loadTimeline, fillTimeline, sortByTime, medianYear, eventKey } from "../../lib/timeline";
 
 function View() {
   const sp = useSearchParams();
@@ -42,6 +43,7 @@ function View() {
     <List
       paper={paper}
       rows={isAll ? list.flatMap(toRows) : toRows(paper)}
+      allRows={list.flatMap(toRows)}
       section={sp.get("section")}
       topic={sp.get("topic")}
       concept={sp.get("concept")}
@@ -51,7 +53,7 @@ function View() {
   );
 }
 
-function List({ paper, rows, section, topic, concept, st, mode0 }) {
+function List({ paper, rows, allRows, section, topic, concept, st, mode0 }) {
   const pid = paper.id;
   const pdfUrl = usePdfUrl(paper);
   const [practice, setPractice] = useState(mode0 === "practice");
@@ -65,6 +67,12 @@ function List({ paper, rows, section, topic, concept, st, mode0 }) {
     record(bmKey(r), ok);
     setSession((s) => ({ ...s, [bmKey(r)]: { ok, r, pick, ms, at: Date.now() } }));
   };
+  const [tl, setTl] = useState(null); // question key -> { y: year, e: event } (null until loaded)
+  const [order, setOrder] = useState("time"); // "time" | "paper"
+  const [tlStat, setTlStat] = useState(null); // { done, total } or { error }
+  const tlBusy = useRef(false);
+  useEffect(() => setTl(loadTimeline()), []);
+  const T = tl || {};
   const [mode2, setMode2] = useState(""); // "wrong" | "due" | ""
   const startSet = (kind) => {
     const keep = kind === "due" ? (r) => isDue(stats[bmKey(r)]) : (r) => stats[bmKey(r)]?.last === "w";
@@ -102,7 +110,31 @@ function List({ paper, rows, section, topic, concept, st, mode0 }) {
       {},
     ),
   ).sort((a, b) => b[1] - a[1]);
+  if (scope.length > 0 && scope.every(isHistoryRow)) {
+    // Oldest period first (Ancient -> Medieval -> Modern ...), once years are known.
+    const med = Object.fromEntries(concepts.map(([c]) => [c, medianYear(scope.filter((r) => r.concept === c), T)]));
+    concepts.sort((a, b) => (med[a[0]] == null) - (med[b[0]] == null) || (med[a[0]] ?? 0) - (med[b[0]] ?? 0) || b[1] - a[1]);
+  }
   const noConcept = scope.filter((r) => !r.concept).length;
+
+  // History-only scope => questions can be studied oldest-first. Missing years are filled automatically.
+  const canTime = base.length > 0 && base.every(isHistoryRow);
+  const useTime = canTime && order === "time";
+  const missing = canTime && tl ? base.filter((r) => !(tkey(r) in T)) : [];
+  const missKey = missing.map(tkey).join(",");
+  const arrange = async () => {
+    if (tlBusy.current || !missing.length) return;
+    tlBusy.current = true;
+    setTlStat({ done: 0, total: missing.length });
+    try {
+      const t = await fillTimeline(missing, { onProgress: (p) => { setTl(p.tl); setTlStat({ done: p.done, total: p.total }); } });
+      setTl(t); setTlStat(null);
+    } catch (e) { setTlStat({ error: e.message }); }
+    finally { tlBusy.current = false; }
+  };
+  useEffect(() => { arrange(); }, [missKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const evCount = {};
+  allRows.forEach((r) => { const e = T[tkey(r)]?.e?.toLowerCase(); if (e) evCount[e] = (evCount[e] || 0) + 1; });
   const match = (r, k) => (k === "review" ? r.st !== "correct" : r.st === k);
   const [figOnly, setFigOnly] = useState(false);
   const [bulk, setBulk] = useState(null); // { done, total, failed } while running
@@ -158,7 +190,15 @@ function List({ paper, rows, section, topic, concept, st, mode0 }) {
           .includes(needle),
       )
     : pool;
-  const shown = found.slice(0, limit);
+  const ordered = useTime ? sortByTime(found, T) : found;
+  const shown = ordered.slice(0, limit);
+  // Events in the order they happened: step number + how many questions each event has.
+  const evStep = {}, evSize = {};
+  if (useTime) ordered.forEach((r) => {
+    const k = eventKey(T[tkey(r)]);
+    if (!(k in evStep)) evStep[k] = Object.keys(evStep).length + 1;
+    evSize[k] = (evSize[k] || 0) + 1;
+  });
   const { lang, setLang, view, busy, error } = useHindi(pid, shown);
 
   const chips = [
@@ -324,6 +364,29 @@ function List({ paper, rows, section, topic, concept, st, mode0 }) {
         </div>
       )}
 
+      {canTime && (
+        <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2">
+          <div className="inline-flex rounded-lg bg-stone-100 p-0.5 text-sm font-medium" role="group" aria-label="Question order">
+            {[["time", "Timeline"], ["paper", "Paper order"]].map(([k, label]) => (
+              <button key={k} onClick={() => { setOrder(k); setLimit(30); }} aria-pressed={order === k}
+                className={`rounded-md px-3.5 py-1.5 ${order === k ? "bg-white text-stone-900 shadow-sm" : "text-stone-500 hover:text-stone-800"}`}>{label}</button>
+            ))}
+          </div>
+          {tlStat && !tlStat.error && (
+            <span className="flex items-center gap-2 text-sm text-teal-700" aria-live="polite">
+              <span className="h-2 w-2 rounded-full bg-teal-600 motion-safe:animate-pulse" />
+              Arranging by time {tlStat.done}/{tlStat.total}
+            </span>
+          )}
+          {tlStat?.error && (
+            <span className="text-sm text-rose-700">
+              {tlStat.error}{" "}
+              <button onClick={() => { setTlStat(null); arrange(); }} className="font-semibold underline underline-offset-2">Retry</button>
+            </span>
+          )}
+        </div>
+      )}
+
       {figCount > 0 && (
         <button
           onClick={() => {
@@ -359,31 +422,51 @@ function List({ paper, rows, section, topic, concept, st, mode0 }) {
       )}
 
       <div className="mt-5 space-y-4">
-        {shown.map((r) => (
-          <QuestionCard
-            key={r.pid + r.section + r.no + epoch}
-            r={r}
-            stat={stats[bmKey(r)]}
-            onAnswer={onAnswer}
-            v={view(r)}
-            pdfUrl={pid === "all" ? null : pdfUrl}
-            practice={practice}
-            showPaper={pid === "all"}
-            mode={mode}
-            lang={lang}
-          />
-        ))}
+        {(() => {
+          let prev = null;
+          return shown.map((r) => {
+            const t = useTime ? T[tkey(r)] : null;
+            const k = useTime ? eventKey(t) : null;
+            const head = useTime && k !== prev;
+            prev = k;
+            const n = t?.e ? evCount[t.e.toLowerCase()] : 0;
+            return (
+              <Fragment key={r.pid + r.section + r.no + epoch}>
+                {head && (
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-3">
+                    {t?.y != null && <span className="grid h-7 min-w-7 place-items-center rounded-full bg-teal-700 px-2 text-xs font-semibold text-white">{evStep[k]}</span>}
+                    <h2 className="font-serif text-lg font-semibold">{t?.y == null ? "Not tied to a specific event" : t.e || "Other events"}</h2>
+                    <span className="text-xs text-stone-500">{evSize[k]} question{evSize[k] === 1 ? "" : "s"}</span>
+                    {n > 1 && <span className="rounded bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-800 ring-1 ring-inset ring-amber-600/25">Asked {n}× in your papers</span>}
+                    <span className="h-px min-w-8 flex-1 bg-stone-200" />
+                  </div>
+                )}
+                <QuestionCard
+                  r={r}
+                  stat={stats[bmKey(r)]}
+                  onAnswer={onAnswer}
+                  v={view(r)}
+                  pdfUrl={pid === "all" ? null : pdfUrl}
+                  practice={practice}
+                  showPaper={pid === "all"}
+                  mode={mode}
+                  lang={lang}
+                />
+              </Fragment>
+            );
+          });
+        })()}
         {found.length === 0 && (
           <Card className="p-8 text-center text-sm text-stone-500">
             No questions match these filters.
           </Card>
         )}
-        {found.length > limit && (
+        {ordered.length > limit && (
           <button
             onClick={() => setLimit(limit + 30)}
             className="mx-auto block rounded-xl bg-white px-4 py-2 text-sm font-medium ring-1 ring-stone-200 hover:bg-stone-50"
           >
-            Show more ({found.length - limit} left)
+            Show more ({ordered.length - limit} left)
           </button>
         )}
       </div>
