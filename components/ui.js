@@ -4,6 +4,7 @@ import { usePathname } from "next/navigation";
 import { useBookmarks, validBookmarkCount } from "../lib/useBookmarks";
 import { usePapers } from "../lib/usePapers";
 import Backup from "./Backup";
+import TimelineSync from "./TimelineSync";
 
 // "indigo" is the brand accent (deep teal); the key name is kept for compatibility.
 export const TONE = {
@@ -95,6 +96,7 @@ export function Shell({ children }) {
           only.
         </p>
         <Backup />
+        <TimelineSync />
       </footer>
     </div>
   );

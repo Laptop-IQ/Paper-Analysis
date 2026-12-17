@@ -13,7 +13,7 @@ import QuestionCard from "../../components/QuestionCard";
 import PracticeSummary from "../../components/PracticeSummary";
 import { usePractice, isDue } from "../../lib/usePractice";
 import { bmKey } from "../../lib/useBookmarks";
-import { tkey, isHistoryRow, loadTimeline, fillTimeline, sortByTime, medianYear, eventKey } from "../../lib/timeline";
+import { tkey, isHistoryRow, loadTimeline, sortByTime, medianYear, eraOf, ERA_ORDER, syncState } from "../../lib/timeline";
 
 function View() {
   const sp = useSearchParams();
@@ -69,9 +69,13 @@ function List({ paper, rows, allRows, section, topic, concept, st, mode0 }) {
   };
   const [tl, setTl] = useState(null); // question key -> { y: year, e: event } (null until loaded)
   const [order, setOrder] = useState("time"); // "time" | "paper"
-  const [tlStat, setTlStat] = useState(null); // { done, total } or { error }
-  const tlBusy = useRef(false);
-  useEffect(() => setTl(loadTimeline()), []);
+  const [era, setEra] = useState(""); // timeline filter: period name or "" for all
+  useEffect(() => {
+    const load = () => setTl(loadTimeline());
+    load();
+    window.addEventListener("timeline-changed", load);
+    return () => window.removeEventListener("timeline-changed", load);
+  }, []);
   const T = tl || {};
   const [mode2, setMode2] = useState(""); // "wrong" | "due" | ""
   const startSet = (kind) => {
@@ -120,21 +124,12 @@ function List({ paper, rows, allRows, section, topic, concept, st, mode0 }) {
   // History-only scope => questions can be studied oldest-first. Missing years are filled automatically.
   const canTime = base.length > 0 && base.every(isHistoryRow);
   const useTime = canTime && order === "time";
-  const missing = canTime && tl ? base.filter((r) => !(tkey(r) in T)) : [];
-  const missKey = missing.map(tkey).join(",");
-  const arrange = async () => {
-    if (tlBusy.current || !missing.length) return;
-    tlBusy.current = true;
-    setTlStat({ done: 0, total: missing.length });
-    try {
-      const t = await fillTimeline(missing, { onProgress: (p) => { setTl(p.tl); setTlStat({ done: p.done, total: p.total }); } });
-      setTl(t); setTlStat(null);
-    } catch (e) { setTlStat({ error: e.message }); }
-    finally { tlBusy.current = false; }
-  };
-  useEffect(() => { arrange(); }, [missKey]); // eslint-disable-line react-hooks/exhaustive-deps
-  const evCount = {};
-  allRows.forEach((r) => { const e = T[tkey(r)]?.e?.toLowerCase(); if (e) evCount[e] = (evCount[e] || 0) + 1; });
+  const missing = canTime && tl ? allRows.filter((r) => isHistoryRow(r) && !(tkey(r) in T)) : []; // every saved history question, not just this scope
+  // Timeline filter: questions per period, in the order the periods happened.
+  const eraCounts = {};
+  if (useTime) base.forEach((r) => { const k = eraOf(r, T); eraCounts[k] = (eraCounts[k] || 0) + 1; });
+  const eraList = ERA_ORDER.filter((k) => eraCounts[k]);
+  const eraSel = useTime && eraCounts[era] ? era : "";
   const match = (r, k) => (k === "review" ? r.st !== "correct" : r.st === k);
   const [figOnly, setFigOnly] = useState(false);
   const [bulk, setBulk] = useState(null); // { done, total, failed } while running
@@ -179,7 +174,7 @@ function List({ paper, rows, allRows, section, topic, concept, st, mode0 }) {
   };
   const figCount = base.filter((r) => r.needsPdf).length;
   const byStatus = base.filter(
-    (r) => (!st || match(r, st)) && (!figOnly || r.needsPdf),
+    (r) => (!st || match(r, st)) && (!figOnly || r.needsPdf) && (!eraSel || eraOf(r, T) === eraSel),
   );
   const needle = q.trim().toLowerCase();
   const pool = wrongSet ? byStatus.filter((r) => wrongSet.includes(bmKey(r))) : byStatus;
@@ -192,13 +187,8 @@ function List({ paper, rows, allRows, section, topic, concept, st, mode0 }) {
     : pool;
   const ordered = useTime ? sortByTime(found, T) : found;
   const shown = ordered.slice(0, limit);
-  // Events in the order they happened: step number + how many questions each event has.
-  const evStep = {}, evSize = {};
-  if (useTime) ordered.forEach((r) => {
-    const k = eventKey(T[tkey(r)]);
-    if (!(k in evStep)) evStep[k] = Object.keys(evStep).length + 1;
-    evSize[k] = (evSize[k] || 0) + 1;
-  });
+  const eraSize = {};
+  if (useTime) ordered.forEach((r) => { const k = eraOf(r, T); eraSize[k] = (eraSize[k] || 0) + 1; });
   const { lang, setLang, view, busy, error } = useHindi(pid, shown);
 
   const chips = [
@@ -372,18 +362,35 @@ function List({ paper, rows, allRows, section, topic, concept, st, mode0 }) {
                 className={`rounded-md px-3.5 py-1.5 ${order === k ? "bg-white text-stone-900 shadow-sm" : "text-stone-500 hover:text-stone-800"}`}>{label}</button>
             ))}
           </div>
-          {tlStat && !tlStat.error && (
+          {missing.length > 0 && !syncState.error && (
             <span className="flex items-center gap-2 text-sm text-teal-700" aria-live="polite">
               <span className="h-2 w-2 rounded-full bg-teal-600 motion-safe:animate-pulse" />
-              Arranging by time {tlStat.done}/{tlStat.total}
+              Arranging by time, {missing.length} left
             </span>
           )}
-          {tlStat?.error && (
+          {missing.length > 0 && syncState.error && (
             <span className="text-sm text-rose-700">
-              {tlStat.error}{" "}
-              <button onClick={() => { setTlStat(null); arrange(); }} className="font-semibold underline underline-offset-2">Retry</button>
+              {syncState.error}{" "}
+              <button onClick={() => { syncState.error = ""; window.dispatchEvent(new Event("timeline-retry")); }} className="font-semibold underline underline-offset-2">Retry</button>
             </span>
           )}
+        </div>
+      )}
+
+      {useTime && eraList.length > 0 && (
+        <div className="mt-3">
+          <p className="text-xs font-semibold uppercase tracking-wide text-stone-500">Timeline</p>
+          <div className="mt-1.5 flex flex-wrap gap-2">
+            {[["", "All periods", base.length], ...eraList.map((k) => [k, k, eraCounts[k]])].map(([k, label, n]) => {
+              const on = eraSel === k;
+              return (
+                <button key={k || "all"} onClick={() => { setEra(k); setLimit(30); }} aria-pressed={on}
+                  className={`rounded-md px-3 py-1.5 text-sm font-medium ${on ? "bg-teal-700 text-white" : "bg-white text-stone-600 ring-1 ring-stone-200 hover:bg-stone-50"}`}>
+                  {label} <span className={on ? "text-white/70" : "text-stone-400"}>{n}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
       )}
 
@@ -425,20 +432,16 @@ function List({ paper, rows, allRows, section, topic, concept, st, mode0 }) {
         {(() => {
           let prev = null;
           return shown.map((r) => {
-            const t = useTime ? T[tkey(r)] : null;
-            const k = useTime ? eventKey(t) : null;
-            const head = useTime && k !== prev;
+            const k = useTime && !eraSel ? eraOf(r, T) : null;
+            const head = k && k !== prev;
             prev = k;
-            const n = t?.e ? evCount[t.e.toLowerCase()] : 0;
             return (
               <Fragment key={r.pid + r.section + r.no + epoch}>
                 {head && (
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-3">
-                    {t?.y != null && <span className="grid h-7 min-w-7 place-items-center rounded-full bg-teal-700 px-2 text-xs font-semibold text-white">{evStep[k]}</span>}
-                    <h2 className="font-serif text-lg font-semibold">{t?.y == null ? "Not tied to a specific event" : t.e || "Other events"}</h2>
-                    <span className="text-xs text-stone-500">{evSize[k]} question{evSize[k] === 1 ? "" : "s"}</span>
-                    {n > 1 && <span className="rounded bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-800 ring-1 ring-inset ring-amber-600/25">Asked {n}× in your papers</span>}
-                    <span className="h-px min-w-8 flex-1 bg-stone-200" />
+                  <div className="flex items-baseline gap-3 pt-3">
+                    <h2 className="font-serif text-xl font-semibold">{k}</h2>
+                    <span className="text-xs text-stone-500">{eraSize[k]} question{eraSize[k] === 1 ? "" : "s"}</span>
+                    <span className="h-px flex-1 bg-stone-200" />
                   </div>
                 )}
                 <QuestionCard
